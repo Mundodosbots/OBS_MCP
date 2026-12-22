@@ -2,7 +2,7 @@
 
 O Claude operando o OBS da rádio: cenas, câmeras, notícias e patrocínios animados, áudio, gravação e transmissão.
 
-O OBS já vem com um controle remoto chamado **WebSocket**. Ele não é um MCP: é a "tomada" do OBS, como a API do vMix.
+O OBS já vem com um controle remoto chamado **WebSocket**. Ele não é um MCP: é a "tomada" do OBS.
 Este projeto é o MCP, a peça que liga essa tomada ao Claude. A base é o [obs-mcp](https://github.com/xDarkzx/OBS_MCP)
 0.2.0 (licença Apache-2.0). Por cima dele entram as travas da rádio, a visão da tela e as artes animadas.
 
@@ -41,7 +41,7 @@ consegue ler a chave da transmissão. Também não abra a porta 4455 no roteador
 - "Ponha o vídeo do patrocinador sem som" · "Esconda o GC" · "Abaixe o microfone 3 dB"
 - "A transmissão está perdendo quadros?" · "Comece a gravar"
 
-Para ver uma arte antes de ela ir ao ar, deixe o **Modo estúdio** do OBS ligado (preview e programa, como no vMix).
+Para ver uma arte antes de ela ir ao ar, deixe o **Modo estúdio** do OBS ligado (preview e programa).
 
 ## Travas
 
@@ -50,7 +50,7 @@ Para ver uma arte antes de ela ir ao ar, deixe o **Modo estúdio** do OBS ligado
 - **Pedem o seu "sim" antes:** começar ou parar a transmissão e a gravação, apagar cena, fonte, filtro ou perfil,
   trocar de perfil ou coleção, mudar a resolução e disparar atalhos. A lista está em
   [`obs_controller/policy.py`](obs_controller/policy.py).
-- Trocar de cena **não** pede confirmação, igual ao vMix.
+- Trocar de cena **não** pede confirmação: o corte acontece na hora.
 
 ## Artes animadas
 
@@ -65,19 +65,19 @@ layout novo na próxima vez que o Claude abrir.
 
 Fotos da internet são baixadas antes, para a arte não depender da conexão na hora de ir ao ar.
 
-## Do vMix para o OBS
+## O que já funciona e o que falta
 
-| No vMix | No OBS | Situação |
-|---|---|---|
-| Notícia e card animados | `usar_layout` | pronto |
-| Cortes, preview, textos, áudio, prints | ferramentas do MCP | pronto |
-| Vídeo do patrocinador sem som | fonte de mídia | dá para fazer; falta voltar sozinho no fim |
-| GC (faixa, relógio, programa) | refazer em HTML | a fazer |
-| Modo automático a cada 10 minutos | portar o motor do vMix | a fazer |
-| Pausa quando o operador mexe e volta sozinho | eventos do WebSocket | a fazer |
-| Painel web, usuários, auditoria | portar do vMix | a fazer |
-| Usar pelo claude.ai de qualquer lugar | servidor + túnel, como no vMix | a fazer |
-| Transmitir para 3 destinos | o OBS puro só faz 1; precisa de plugin | escolher o plugin |
+| O quê | Situação |
+|---|---|
+| Trocar cena e câmera, mudar textos e áudio, ver a tela | pronto |
+| Notícia e card de patrocinador animados | pronto, quando você pede |
+| Vídeo do patrocinador sem som | pronto, quando você pede; falta voltar sozinho no fim |
+| Notícia e patrocinador entrando sozinhos a cada 10 minutos | a fazer |
+| Pausar quando o operador mexe e voltar sozinho | a fazer |
+| GC (faixa, relógio, programa) | a fazer; mostrar e esconder um GC que já está no OBS funciona |
+| Painel no navegador, com usuários e histórico | a fazer |
+| Usar pelo claude.ai de qualquer lugar | a fazer; hoje só no Claude do PC do OBS |
+| Transmitir para mais de um lugar ao mesmo tempo | a fazer; o OBS sozinho manda para um só e precisa de um plugin |
 
 ## Para mexer no código
 
