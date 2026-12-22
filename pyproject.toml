@@ -1,0 +1,23 @@
+[project]
+name = "obs-controller"
+version = "0.1.0"
+description = "Controle do OBS da rádio por IA (MCP), em cima do WebSocket do OBS."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    # MCP pronto escolhido (Apache-2.0). Versão travada: foi esta que revisamos e testamos.
+    "obs-mcp==0.2.0",
+    # O obs-mcp 0.2.0 não abre com o mcp 2.x e o pacote dele não avisa disso.
+    "mcp[cli]>=1.30,<2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+# O Claude instala só o necessário para usar; os testes rodam com: uv run --group dev pytest
+default-groups = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<!--
+  Notícia (1920x1080) para uma fonte "Navegador" do OBS. É o NOTICIA AUTO.xaml do vMix refeito em HTML.
+  Os campos chegam pela URL: noticia.html?titulo=...&imagem=...&chamada=...
+  A câmera entra POR CIMA desta fonte, na posição da meta "janela" (a moldura já está desenhada).
+  Áreas livres para o GC da rádio: faixa de baixo (y >= 1000), relógio (x <= 320, y >= 930) e centro de baixo.
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="campos" content="titulo,imagem,chamada">
+<meta name="janela" content="1400,694,480,270">
+<title>Notícia</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; }
+  body { font-family: "Segoe UI", sans-serif; color: #fff; background: linear-gradient(135deg, #140b20, #24103a); }
+  body > * { position: absolute; }
+  :root { --brand: linear-gradient(135deg, #f9a31a, #e8638b 50%, #b42be0); --ease: cubic-bezier(.2, .8, .2, 1); --spring: cubic-bezier(.3, 1.5, .6, 1); }
+
+  #photo { left: 40px; top: 40px; width: 1120px; height: 630px; border-radius: 16px; overflow: hidden; background: #0b0612; }
+  #photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #panel { left: 1192px; top: 40px; width: 688px; height: 630px; border-radius: 16px; background: #1a0d29; padding: 40px 40px 40px 44px; display: flex; align-items: center; }
+  #bar { position: absolute; left: 40px; right: 40px; top: 0; height: 10px; border-radius: 5px; background: linear-gradient(90deg, #f9a31a, #e8638b 50%, #b42be0); transform-origin: left; }
+  #title { font-size: 52px; line-height: 64px; font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow-wrap: anywhere; }
+  #badge { left: 40px; top: 704px; padding: 6px 24px 10px; border-radius: 10px; font-size: 56px; line-height: 1.15; font-weight: 900; background: linear-gradient(90deg, #f9a31a, #e8638b); transform-origin: left center; }
+  #teaser { left: 44px; top: 812px; width: 540px; font-size: 38px; line-height: 50px; font-weight: 600; color: #f3e9ff; max-height: 100px; overflow: hidden; }
+  #frame { left: 1392px; top: 686px; width: 496px; height: 286px; border-radius: 16px; background: var(--brand); }
+  #frame::after { content: ""; position: absolute; inset: 8px; background: #0b0612; }
+
+  /* Animação de entrada: a página já abre com a classe "go"; o arte.js só recomeça quando vai do preview ao ar */
+  .go #photo { animation: settle .7s .25s var(--ease) both; }
+  .go #photo img { animation: zoom 22s linear both; }
+  .go #frame { animation: fade .5s .4s var(--ease) both; }
+  .go #panel { animation: from-right .6s .45s var(--ease) both; }
+  .go #bar { animation: grow .55s .8s var(--ease) both; }
+  .go #title { animation: rise .6s .9s var(--ease) both; }
+  .go #badge { animation: pop .55s .6s var(--spring) both; }
+  .go #teaser { animation: from-left .5s 1.1s var(--ease) both; }
+  @keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+  @keyframes settle { from { opacity: 0; transform: scale(1.06) } to { opacity: 1; transform: none } }
+  @keyframes zoom { from { transform: scale(1) } to { transform: scale(1.08) } }
+  @keyframes from-right { from { opacity: 0; transform: translateX(140px) } to { opacity: 1; transform: none } }
+  @keyframes from-left { from { opacity: 0; transform: translateX(-30px) } to { opacity: 1; transform: none } }
+  @keyframes rise { from { opacity: 0; transform: translateY(40px) } to { opacity: 1; transform: none } }
+  @keyframes grow { from { opacity: 1; transform: scaleX(0) } to { opacity: 1; transform: none } }
+  @keyframes pop { from { opacity: 0; transform: scale(.6) } to { opacity: 1; transform: none } }
+</style>
+</head>
+<body class="go">
+  <div id="photo"><img id="image" alt=""></div>
+  <div id="panel"><div id="bar"></div><div id="title"></div></div>
+  <div id="badge">NOTÍCIA</div>
+  <div id="teaser"></div>
+  <div id="frame"></div>
+<script src="arte.js"></script>
+<script>
+  document.getElementById("title").textContent = field("titulo");
+  document.getElementById("teaser").textContent = field("chamada");
+  const image = document.getElementById("image");
+  image.onerror = () => image.remove();
+  if (field("imagem")) image.src = field("imagem"); else image.remove();
+</script>
+</body>
+</html>

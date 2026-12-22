@@ -1,0 +1,38 @@
+{
+  "manifest_version": "0.4",
+  "name": "obs-controller",
+  "display_name": "OBS da rádio",
+  "version": "0.1.0",
+  "description": "O Claude opera o OBS deste computador: cenas, câmeras, notícias, patrocínios, áudio, gravação e transmissão.",
+  "author": { "name": "OBS controller" },
+  "server": {
+    "type": "uv",
+    "entry_point": "obs_controller/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "--frozen", "--no-dev", "python", "-m", "obs_controller.server"],
+      "env": {
+        "OBS_HOST": "127.0.0.1",
+        "OBS_PORT": "${user_config.port}",
+        "OBS_PASSWORD": "${user_config.password}"
+      }
+    }
+  },
+  "user_config": {
+    "password": {
+      "type": "string",
+      "title": "Senha do WebSocket do OBS",
+      "description": "No OBS: Ferramentas > Configurações do servidor WebSocket > Mostrar informações da conexão > Copiar a senha.",
+      "sensitive": true,
+      "required": true
+    },
+    "port": {
+      "type": "number",
+      "title": "Porta",
+      "description": "Só mude se a porta no OBS não for 4455.",
+      "default": 4455,
+      "required": false
+    }
+  },
+  "compatibility": { "platforms": ["win32"] }
+}

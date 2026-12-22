@@ -1,0 +1,11 @@
+# Segredos e configuração local
+.env
+
+# Ambiente Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Pacote para levar à outra máquina
+dist/
