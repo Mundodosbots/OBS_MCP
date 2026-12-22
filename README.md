@@ -11,15 +11,15 @@ Este projeto é o MCP, a peça que liga essa tomada ao Claude. A base é o [obs-
 Precisa de: OBS 28 ou mais novo, o aplicativo **Claude para Windows** atualizado (claude.ai/download) e internet na
 primeira vez. O Claude baixa o Python e o resto sozinho.
 
-1. **No OBS:** menu **Ferramentas → Configurações do servidor WebSocket**. Marque **Ativar servidor WebSocket**, deixe
+1. Leve o arquivo `dist/obs-controller.mcpb` para o PC do OBS (no AnyDesk, copiar aqui e colar lá funciona).
+2. **No OBS:** menu **Ferramentas → Configurações do servidor WebSocket**. Marque **Ativar servidor WebSocket**, deixe
    **Ativar autenticação** marcado e a porta em 4455. Clique em **Aplicar**.
-2. Na mesma janela, clique em **Mostrar informações da conexão** e copie a **senha do servidor**.
-3. Leve o arquivo `dist/obs-controller.mcpb` para o PC do OBS (no AnyDesk, copiar aqui e colar lá funciona).
-4. **No Claude:** abra **Configurações → Aplicativo de desktop → Gerenciar** (ao lado de Extensões) **→ Configurações
-   avançadas → Instalar Extensão…** e escolha o arquivo. Em versões mais antigas, o caminho começa em
+3. **No Claude:** abra **Configurações → Aplicativo de desktop → Gerenciar** (ao lado de Extensões) **→ Configurações
+   avançadas → Instalar Extensão…**, escolha o arquivo e confirme. Em versões mais antigas, o caminho começa em
    **Configurações → Extensões**.
-5. Confirme a instalação, cole a senha no campo **Senha do WebSocket do OBS** e ative a extensão.
-6. Abra uma conversa nova e peça: *"Veja a versão do OBS e me mostre o que está no ar."*
+4. O Claude pede a **Senha do WebSocket do OBS**. Volte à janela do passo 2, clique em **Mostrar informações da
+   conexão**, copie a **senha do servidor**, cole no Claude e ative a extensão.
+5. Abra uma conversa nova e peça: *"Veja a versão do OBS e me mostre o que está no ar."*
 
 A senha fica guardada pelo Claude naquele PC. **Não mande a senha por chat nem tire print dela**: quem tem a senha
 consegue ler a chave da transmissão. Também não abra a porta 4455 no roteador.
