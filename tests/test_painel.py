@@ -88,8 +88,8 @@ def test_login_nao_manda_para_outro_site(app_client, target):
 
 
 def test_sair(panel):
-    act_page = panel.post("/sair", data={"csrf": csrf_from(panel.get("/").text)})
-    assert act_page.url.path == "/login"
+    left = panel.post("/sair", data={"csrf": csrf_from(panel.get("/").text)})
+    assert left.url.path == "/login"
     assert panel.get("/", follow_redirects=False).status_code == 303
 
 
@@ -437,15 +437,12 @@ def test_quem_edita_nao_tira_sem_querer_o_que_nao_ve(app_client):
     colleague = make_user("colega", "operador", ["ver_estado", "gc"])
     login(app_client, "gerente")
     page = f"/usuarios/{colleague}"
-    response = app_client.get(page)
-    if response.status_code == 403:
-        pytest.skip("operador não edita outro operador")
-    act(app_client, page, form_of(response.text, page))
+    assert act(app_client, page, form_of(app_client.get(page).text, page)).startswith("ok")
     with db_session() as session:
         assert session.get(User, colleague).permissions == ["gc", "ver_estado"]
 
 
-def test_desativar_derruba_a_sessao(panel, app_client):
+def test_desativar_derruba_a_sessao(panel):
     from fastapi.testclient import TestClient
 
     operator = make_user("joana", "operador", ["ver_estado"])

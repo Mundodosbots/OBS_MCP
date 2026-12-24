@@ -71,7 +71,7 @@ def is_valid_on(sponsor: Sponsor, day: date) -> bool:
 
 
 def eligible_sponsors(day: date | None = None) -> list[Sponsor]:
-    day = day or now_local().date()
+    day, now = day or now_local().date(), now_utc()
     with db_session() as session:
         rows = session.scalars(
             select(Sponsor).where(
@@ -80,19 +80,18 @@ def eligible_sponsors(day: date | None = None) -> list[Sponsor]:
                 or_(Sponsor.valid_until.is_(None), Sponsor.valid_until >= day),
                 # Sem arquivo ainda não há o que exibir: fica fora do rodízio até a arte chegar.
                 or_(Sponsor.material_type != "arquivo", Sponsor.file_path != ""),
-                or_(Sponsor.aside_until.is_(None), Sponsor.aside_until <= now_utc()),
+                or_(Sponsor.aside_until.is_(None), Sponsor.aside_until <= now, Sponsor.aside_until > now + ASIDE),
             )
         )
         return list(rows)
 
 
 def next_in_rotation(day: date | None = None) -> Sponsor | None:
-    """Rodízio: o patrocinador elegível exibido há mais tempo (nunca exibido vem primeiro)."""
-    candidates = eligible_sponsors(day)
-    if not candidates:
-        return None
-    candidates.sort(key=lambda s: (s.last_shown_at.timestamp() if s.last_shown_at else 0.0, s.id))
-    return candidates[0]
+    """Rodízio: o patrocinador elegível exibido há mais tempo (nunca exibido vem primeiro). Uma exibição "no futuro" é
+    de quando o relógio do PC estava adiantado: não conta."""
+    now = now_utc()
+    return min(eligible_sponsors(day), default=None, key=lambda s: (
+        s.last_shown_at.timestamp() if s.last_shown_at and s.last_shown_at <= now else 0.0, s.id))
 
 
 def mark_shown(sponsor_id: int) -> None:

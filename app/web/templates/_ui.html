@@ -12,8 +12,8 @@
 <div><label for="f-{{ nome }}">{{ rotulo }}</label><input id="f-{{ nome }}" type="{{ tipo }}" name="{{ nome }}" value="{{ '%g' % valor if valor is float else (valor if valor is not none else '') }}"{% for k, v in kwargs.items() %} {{ k }}="{{ v }}"{% endfor %}></div>
 {%- endmacro %}
 
-{% macro marcar(rotulo, nome, marcado, valor='1', travado=false) -%}
-<label class="check"><input type="checkbox" name="{{ nome }}" value="{{ valor }}"{{ ' checked' if marcado }}{{ ' disabled' if travado }}> <span>{{ rotulo }}</span></label>
+{% macro marcar(rotulo, nome, marcado, valor='1') -%}
+<label class="check"><input type="checkbox" name="{{ nome }}" value="{{ valor }}"{{ ' checked' if marcado }}> <span>{{ rotulo }}</span></label>
 {%- endmacro %}
 
 {% macro pode(permissoes) %}{% for p in permissoes %}{{ PERMISSOES[p] }}{{ ', ' if not loop.last }}{% endfor %}{% endmacro %}

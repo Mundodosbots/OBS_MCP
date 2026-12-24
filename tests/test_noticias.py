@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from datetime import timedelta
@@ -106,9 +107,49 @@ async def test_site_fora_do_ar_mantem_as_que_ja_tem(feeds):
     last_success = collector.status.last_success_at
     status["up"] = False
     assert await collector.collect_once() == 0
-    assert "sem rede" in collector.status.last_error and collector.status.last_success_at == last_success
+    assert "conectar" in collector.status.last_error and collector.status.last_success_at == last_success
     with db_session() as session:
         assert session.query(NewsItem).count() == 3
+
+
+async def test_banco_ocupado_na_hora_de_guardar_nao_perde_a_noticia(feeds, monkeypatch):
+    """A versão do feed só vale depois de guardar: senão, a próxima coleta receberia "nada mudou"."""
+    collector = news.NewsCollector(transport=feed_server([]))
+    with monkeypatch.context() as broken:
+        broken.setattr(collector, "_store", lambda _entries: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            await collector.collect_once()
+    assert await collector.collect_once() == 3
+
+
+@pytest.mark.parametrize("body", ["<html><body>Site em manutenção</body></html>", ""])
+async def test_pagina_que_nao_e_feed_conta_como_falha(feeds, body):
+    feed = fixture_bytes("destaques_feed.xml")
+    collector = news.NewsCollector(transport=httpx.MockTransport(lambda request: httpx.Response(
+        200, content=feed if str(request.url) == FALLBACK_URL else body.encode(), headers={"ETag": '"x"'})))
+    assert await collector.collect_once() == 2  # veio da reserva
+    assert "não é um feed" in collector.status.last_error
+
+
+async def test_feed_sem_nenhuma_noticia_nao_e_falha(feeds):
+    empty = '<?xml version="1.0"?><rss version="2.0"><channel><title>Destaques</title></channel></rss>'
+    collector = news.NewsCollector(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=empty.encode())))
+    assert await collector.collect_once() == 0
+    assert collector.status.last_error == "" and "reserva" not in collector.status.last_source
+
+
+async def test_um_endereco_errado_nao_impede_os_outros(feeds):
+    configure(feeds=["http://[endereço errado", FEED_URL])
+    collector = news.NewsCollector(transport=feed_server([]))
+    assert await collector.collect_once() == 3
+    assert "endereço errado" in collector.status.last_error
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    collector = news.NewsCollector(transport=httpx.MockTransport(slow))
+    assert await collector.collect_once() == 0
+    assert "o site não respondeu a tempo" in collector.status.last_error
 
 
 # ------------------------------------------------------------------- escolha
@@ -158,6 +199,17 @@ async def test_pula_a_que_esta_com_a_foto_quebrada(photos):
     assert await chosen(photos) == good
     prepared, reason = await news.prepare_news(photos, broken)
     assert prepared is None and "erro 404" in reason
+
+
+async def test_escolher_a_noticia_tem_hora_para_acabar(photos, monkeypatch):
+    async def stuck(_url, _dest):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(news, "download_to_jpeg", stuck)
+    monkeypatch.setattr(news, "PREPARE_LIMIT_S", 0.05)
+    add_news("Foto que nunca chega", 5)
+    prepared, reason = await news.prepare_news(photos)
+    assert prepared is None and "demorou demais" in reason
 
 
 async def test_sem_noticia_diz_o_motivo(photos):

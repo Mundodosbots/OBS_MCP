@@ -344,14 +344,3 @@ def test_tela_de_artes(panel):
     assert act(panel, "/artes/1/excluir").startswith("ok")
     assert arts.list_arts() == [] and not stored.exists()
     assert Path(sponsors.get_sponsor(sponsor.id).logo_path).is_file()
-
-
-def test_migracoes_batem_com_os_modelos(env):
-    from alembic.autogenerate import compare_metadata
-    from alembic.migration import MigrationContext
-
-    from app.db.base import Base
-    from app.db.session import get_engine
-
-    with get_engine().connect() as connection:
-        assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []

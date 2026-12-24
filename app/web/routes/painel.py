@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from app import control, settings_store
 from app.auth.permissions import Principal
+from app.automation import scheduler
 from app.obs.client import ObsError
 from app.services import get_services
 from app.web.actions import run_action
@@ -28,7 +29,7 @@ async def home(request: Request) -> Response:
     services = get_services()
     steps = await list_steps(services) if principal.has("automacao_config") else []
     return render(request, "inicio.html", estado=control.general_state(services), auto=services.engine.status(),
-                  cfg=settings_store.automation(), passos=steps)
+                  plano=scheduler.describe(settings_store.automation()), passos=steps)
 
 
 @router.get("/painel/estado")

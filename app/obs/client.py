@@ -8,12 +8,13 @@ import hashlib
 import itertools
 import json
 import logging
+import socket
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidMessage
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidMessage, InvalidURI
 
 log = logging.getLogger(__name__)
 
@@ -102,30 +103,35 @@ class ObsClient:
         where = f"{host}:{port}"
         try:
             # proxy=None: o proxy do Windows não vale para a rede da rádio. max_size=None: as imagens vêm em texto.
-            socket = await connect(f"ws://{where}", open_timeout=timeout_s, max_size=None, proxy=None,
-                                   subprotocols=["obswebsocket.json"])
+            connection = await connect(f"ws://{where}", open_timeout=timeout_s, max_size=None, proxy=None,
+                                       subprotocols=["obswebsocket.json"])
         except TimeoutError as exc:
             raise ObsOffline(f"O OBS não respondeu em {where}.") from exc
         except (InvalidHandshake, InvalidMessage) as exc:
             raise ObsOffline(f"O programa que responde em {where} não é o OBS. Confira a porta em {WHERE}.") from exc
+        except (InvalidURI, ValueError) as exc:
+            raise ObsOffline(f"O endereço do OBS está escrito errado: '{where}'. Vale só o nome ou o IP do computador e "
+                             "a porta.") from exc
+        except socket.gaierror as exc:
+            raise ObsOffline(f"Não achei o computador '{host}' na rede.") from exc
         except OSError as exc:
             raise ObsOffline(f"Sem conexão com o OBS em {where}: ele está fechado ou o servidor WebSocket está "
                              f"desligado ({WHERE}).") from exc
-        client = cls(socket, on_event, timeout_s)
+        client = cls(connection, on_event, timeout_s)
         try:
             async with asyncio.timeout(timeout_s):
                 await client._identify(password)
         except ConnectionClosed as exc:
-            await socket.close()
+            await connection.close()
             if exc.rcvd is not None and exc.rcvd.code == AUTH_FAILED:
                 raise ObsAuthError(f"A senha do OBS não confere. Copie de novo em {WHERE} > Mostrar informações de "
                                    "conexão.") from exc
             raise ObsOffline(f"O OBS encerrou a conexão em {where}.") from exc
         except (TimeoutError, KeyError, TypeError, ValueError) as exc:
-            await socket.close()
+            await connection.close()
             raise ObsOffline(f"O programa que responde em {where} não falou como o OBS.") from exc
         except BaseException:
-            await socket.close()
+            await connection.close()
             raise
         client._reader = asyncio.create_task(client._read(), name="obs-leitura")
         return client

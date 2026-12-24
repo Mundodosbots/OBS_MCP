@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 import threading
 from collections.abc import Collection
 from typing import Any, Literal, TypeVar
@@ -124,6 +125,14 @@ class SystemConfig(BaseModel):
     obs_password: str = ""
     public_url: str = ""
     copia_segunda_pasta: str = ""  # cópia de segurança em outro disco (ver app/backup.py)
+
+    @field_validator("obs_host")
+    @classmethod
+    def _valid_host(cls, value: str) -> str:
+        host = value.strip()
+        if host and not re.fullmatch(r"[\w.-]+|\[[0-9A-Fa-f:.]+\]", host):
+            raise ValueError("escreva só o nome ou o IP do computador, sem http:// e sem a porta (exemplo: 127.0.0.1)")
+        return host
 
     @field_validator("public_url")
     @classmethod

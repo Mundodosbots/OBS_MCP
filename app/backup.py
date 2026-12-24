@@ -244,7 +244,8 @@ class BackupService:
         turn = now.replace(hour=RUN_HOUR, minute=0, second=0, microsecond=0)
         if now < turn:
             turn -= timedelta(days=1)
-        return any(f.ultima is None or to_local(f.ultima) < turn for f in self._folders())
+        # uma cópia "no futuro" é de quando o relógio do PC estava adiantado: esperar por ela deixaria dias sem cópia
+        return any(f.ultima is None or not turn <= to_local(f.ultima) <= now for f in self._folders())
 
     # ---------------------------------------------------------- execução
     async def run_forever(self, stop: asyncio.Event) -> None:

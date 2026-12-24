@@ -17,6 +17,7 @@ from app.arts.service import ArtError
 from app.auth.passwords import WeakPassword
 from app.auth.tokens import TokenError
 from app.auth.users import UserError
+from app.automation import scheduler
 from app.automation.engine import PreconditionFailed
 from app.backup import BackupError
 from app.db.models import DisplayLog, NewsItem, Sponsor
@@ -143,17 +144,6 @@ def display_history(*, start: date | None = None, end: date | None = None, spons
 
 
 # ------------------------------------------------------------- configurações
-def _never_airs(cfg: AutomationConfig) -> str:
-    """O que nunca entraria no ar com estes horários. Vazio = os horários servem."""
-    for label, active, minute in (("a notícia", cfg.noticia_ativa, cfg.noticia_offset_min),
-                                  ("o patrocinador", cfg.patrocinador_ativo, cfg.patrocinador_offset_min)):
-        if active and minute >= cfg.bloco_minutos:
-            return f"{label} está no minuto {minute:g}, mas o bloco só tem {cfg.bloco_minutos} minutos"
-        if active and minute >= cfg.limite_tentativa_min:
-            return f"{label} está no minuto {minute:g}, e o limite de tentativas é o minuto {cfg.limite_tentativa_min:g}"
-    return ""
-
-
 def configure_automation(changes: dict[str, Any]) -> AutomationConfig:
     """Muda só os campos dados e guarda. Nada é guardado se um deles for inválido."""
     if unknown := set(changes) - set(AutomationConfig.model_fields):
@@ -166,8 +156,8 @@ def configure_automation(changes: dict[str, Any]) -> AutomationConfig:
         cfg = AutomationConfig.model_validate(current)
     except ValidationError as exc:
         raise OpError(f"Nada foi salvo. {explain(exc)}.") from exc
-    if problem := _never_airs(cfg):
-        raise OpError(f"Nada foi salvo: assim nunca entraria no ar, porque {problem}.")
+    if problem := scheduler.conflict(cfg):
+        raise OpError(f"Nada foi salvo: {problem}.")
     settings_store.save(settings_store.KEY_AUTOMATION, cfg, changed=changes)
     return cfg
 

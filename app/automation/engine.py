@@ -42,7 +42,7 @@ from app.timeutil import now_local, now_utc
 
 log = logging.getLogger(__name__)
 
-NEWS_FRESH_S = 600  # notícia preparada há mais tempo que isso é escolhida de novo
+CLOCK_BACK = timedelta(minutes=1)  # relógio do PC acertado para trás além disso: refaz os horários
 RECOVERY_EVERY_S = 10.0
 STOP_TIMEOUT_S = 8.0
 CLEANUP_EVERY_S = 3600.0
@@ -116,6 +116,7 @@ class AutomationEngine:
         self.events: list[Event] = []
         self.slots: dict[tuple[datetime, str], Slot] = {}
         self.now = now_local  # substituível nos testes
+        self._last_tick: datetime | None = None
         self._abort_reason = ""
         self._abort_to: Scene | None = None
         self._insertion: asyncio.Task | None = None
@@ -330,13 +331,16 @@ class AutomationEngine:
         if clock - self._cleaned_at > CLEANUP_EVERY_S:
             self._cleaned_at = clock
             await asyncio.to_thread(news.cleanup_media, self.media_dir, settings_store.automation().limpeza_midia_dias)
+        cfg, now = settings_store.automation(), self.now()
+        if self._last_tick is not None and now < self._last_tick - CLOCK_BACK:
+            self._clock_went_back(now)
+        self._last_tick = now
         self._resume_if_quiet()
         if self.mode != Mode.LIGADO:
             return
-        cfg, now = settings_store.automation(), self.now()
         block = scheduler.block_start(now, cfg.bloco_minutos)
-        # o bloco anterior entra porque o prazo dele pode avançar sobre o atual
-        previous = block - timedelta(minutes=cfg.bloco_minutos)
+        # o bloco anterior também: o que ficou pendente nele ainda precisa virar registro
+        previous = scheduler.previous_block(block, cfg.bloco_minutos)
         self.slots = {key: slot for key, slot in self.slots.items() if key[0] >= previous}
         for start in (previous, block):
             for kind in scheduler.KINDS:
@@ -344,18 +348,28 @@ class AutomationEngine:
                 if scheduler.enabled(kind, cfg) and (self.activated_at is None or times.due >= self.activated_at):
                     self._handle_slot(times, self.slots.setdefault((start, kind), Slot()), now, cfg)
 
+    def _clock_went_back(self, now: datetime) -> None:
+        """O PC estava adiantado e o relógio foi acertado: os horários que vêm agora já constavam como feitos, e as
+        esperas contadas pela hora errada durariam até ela chegar de novo."""
+        self.slots.clear()
+        self.pauses = []
+        self.last_insertion_end = self.last_manual_at = None
+        self.activated_at, self.paused_at = self.activated_at and now, self.paused_at and now
+        self._event("O relógio do PC foi acertado para trás: os horários da automação foram refeitos", "alerta")
+
     def _handle_slot(self, times: scheduler.SlotTimes, slot: Slot, now: datetime,
                      cfg: settings_store.AutomationConfig) -> None:
         if slot.status != "pendente":
             return
         if now >= times.deadline:
             slot.status = "concluido"
+            late = "a preparação da notícia demorou demais" if slot.preparing else ""
             paused = "a automação estava pausada por mexida manual" if self._paused_during(times.due) else ""
-            reason = slot.reason or paused or "o prazo do bloco acabou"
+            reason = slot.reason or late or paused or "o prazo do bloco acabou"
             self._record(Insertion(times.kind, "automatico", times.block), "pulado", reason)
             self._event(f"{KIND_LABELS[times.kind]} das {times.due:%H:%M} não entrou: {reason}", "alerta")
             return
-        ready = times.kind != "noticia" or self._news_ready(slot)
+        ready = times.kind != "noticia" or (slot.prepared is not None and news.still_good(slot.prepared))
         early = timedelta(seconds=0 if ready else cfg.preparacao_s)
         if now < times.due - early:
             return
@@ -374,11 +388,6 @@ class AutomationEngine:
             return
         slot.status = "executando"
         self._start(Insertion(times.kind, "automatico", times.block), slot=slot, prepared=slot.prepared)
-
-    @staticmethod
-    def _news_ready(slot: Slot) -> bool:
-        return (slot.prepared is not None and (now_utc() - slot.prepared.prepared_at).total_seconds() < NEWS_FRESH_S
-                and not news.is_blocked(slot.prepared.news_id))
 
     async def _prepare(self, slot: Slot) -> None:
         """Escolhe a notícia e baixa a foto antes da hora."""
@@ -500,9 +509,12 @@ class AutomationEngine:
             return
         self._event(f"{label}: {RESULT_TEXTS[result]} ({reason})", "alerta")
         if result == "falhou":
-            self.last_error = f"{label}: {reason}"
+            self._failed(f"{label}: {reason}")
             audit.record(source="automacao", action=f"insercao_{item.kind}", result="erro", principal=SYSTEM_PRINCIPAL,
                          detail=reason)
+
+    def _failed(self, text: str) -> None:
+        self.last_error = f"{self.now():%d/%m %H:%M}, {text}"
 
     async def _air_news(self, item: Insertion, prepared: PreparedNews | None) -> float:
         if prepared is None:
@@ -545,7 +557,8 @@ class AutomationEngine:
             self._retry_at = asyncio.get_running_loop().time() + RECOVERY_EVERY_S
             if self.stuck != str(exc):
                 self._event(f"Ainda não deu para voltar para a câmera: {exc}", "alerta")
-            self.stuck = self.last_error = str(exc)
+            self.stuck = str(exc)
+            self._failed(f"volta para a câmera: {exc}")
             return False
         self.stuck = ""
         if back is not None:

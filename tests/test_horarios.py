@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -45,9 +45,9 @@ def test_tipo_desativado_nao_aparece():
 
 
 @pytest.mark.parametrize(("changes", "reason"), [
-    ({"noticia_offset_min": 12}, "o bloco só tem 10 minutos"),
-    ({"bloco_minutos": 5}, "o patrocinador está no minuto 7"),
-    ({"limite_tentativa_min": 6}, "o limite de tentativas é o minuto 6"),
+    ({"noticia_offset_min": 12}, "maior que o minuto da notícia"),
+    ({"bloco_minutos": 5}, "caber no bloco"),
+    ({"limite_tentativa_min": 6}, "maior que o minuto do patrocinador"),
     ({"bloco_minutos": 1}, "bloco_minutos"),
 ])
 def test_horario_que_nunca_entraria_no_ar_e_recusado(env, changes, reason):
@@ -56,5 +56,22 @@ def test_horario_que_nunca_entraria_no_ar_e_recusado(env, changes, reason):
     assert settings_store.automation() == AutomationConfig()
 
 
+def test_bloco_que_nao_divide_o_dia(env):
+    """De 50 em 50 minutos, o último bloco do dia é mais curto: começa às 23:20 e o seguinte é à meia-noite."""
+    cfg = AutomationConfig(bloco_minutos=50, patrocinador_ativo=False)
+    midnight = at(0, 0) + timedelta(days=1)
+    assert scheduler.next_block(at(23, 20), 50) == midnight
+    assert scheduler.previous_block(midnight, 50) == at(23, 20)
+    assert [e.due for e in scheduler.upcoming(at(23, 21), cfg, count=3)] == [
+        at(23, 22), midnight + timedelta(minutes=2), midnight + timedelta(minutes=52)]
+
+
+def test_o_que_vai_entrar_em_uma_frase():
+    assert scheduler.describe(AutomationConfig()) == (
+        "a cada 10 minutos: 1 notícia no minuto 2 e 1 patrocinador no minuto 7")
+    assert "nada" in scheduler.describe(AutomationConfig(noticia_ativa=False, patrocinador_ativo=False))
+
+
 def test_horario_de_um_tipo_desligado_nao_atrapalha(env):
-    assert ops.configure_automation({"patrocinador_ativo": False, "bloco_minutos": 5}).bloco_minutos == 5
+    cfg = ops.configure_automation({"patrocinador_ativo": False, "bloco_minutos": 5, "limite_tentativa_min": 5})
+    assert cfg.bloco_minutos == 5

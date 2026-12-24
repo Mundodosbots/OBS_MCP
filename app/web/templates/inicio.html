@@ -13,9 +13,8 @@
   <section class="card">
     <h2>Modo automático</h2>
     {% if principal.has('modo_automatico') %}
-    {% set entra = (['1 notícia'] if cfg.noticia_ativa else []) + (['1 patrocinador'] if cfg.patrocinador_ativo else []) %}
     <div class="big-buttons">
-      {{ ui.acao('/automacao/ligar', 'LIGAR', 'success', 'Ligar o modo automático? A cada ' ~ cfg.bloco_minutos ~ ' minutos entram: ' ~ (entra|join(' e ') or 'nada (as duas inserções estão desmarcadas em Automação)') ~ '.') }}
+      {{ ui.acao('/automacao/ligar', 'LIGAR', 'success', 'Ligar o modo automático (' ~ plano ~ ')?') }}
       {{ ui.acao('/automacao/desligar', 'DESLIGAR') }}
       {{ ui.acao('/automacao/panico', 'PÂNICO', 'danger', 'PÂNICO: tira do ar o que o sistema colocou, volta para a câmera padrão e desliga o modo automático. A transmissão NÃO para. Confirma?') }}
     </div>

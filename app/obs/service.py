@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 
 RETRY_S, RETRY_AUTH_S = 2.0, 15.0
 NOT_READY_WAIT_S = 5.0
+NOT_YET = "O OBS ainda não respondeu."
 
 
 @dataclass(frozen=True)
@@ -56,7 +57,7 @@ EventListener = Callable[[str, dict[str, Any]], None]
 
 class ObsService:
     def __init__(self) -> None:
-        self.state = st.ObsState(error="ainda não consultado")
+        self.state = st.ObsState(error=NOT_YET)
         self.detector = ManualDetector()
         self.version = ""
         self.connection = effective_connection()
@@ -101,7 +102,7 @@ class ObsService:
         if not self._started:
             return
         await self.stop()
-        trying = st.ObsState(error="O OBS ainda não respondeu.")
+        trying = st.ObsState(error=NOT_YET)
         await self._publish(trying)
         await self.start()
         with suppress(TimeoutError):

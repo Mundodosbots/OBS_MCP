@@ -47,9 +47,12 @@ async def news_collect(request: Request, principal: Principal = Depends(NEWS)) -
         collector = get_services().collector
         before = collector.status.last_success_at
         new = await collector.collect_once()
-        if collector.status.last_success_at == before:
-            raise ops.OpError(f"A coleta falhou: {collector.status.last_error}")
-        return f"Coleta feita: {new} notícia(s) nova(s)."
+        status = collector.status
+        if status.last_success_at == before:
+            raise ops.OpError(f"A coleta falhou: {status.last_error}.")
+        source = " pela fonte reserva" if status.last_source.endswith("(reserva)") else ""
+        return f"Coleta feita{source}: {new} notícia(s) nova(s)." + (
+            f" Problema em {status.last_error}." if status.last_error else "")
 
     return await run_action(request, principal, "coletar_noticias", work, back="/noticias")
 

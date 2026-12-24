@@ -51,6 +51,13 @@ async def test_porta_fechada_e_porta_de_outro_programa(simulator):
     simulator.open()
 
 
+@pytest.mark.parametrize(("host", "message"), [
+    ("127.0.0.1:4455", "escrito errado"), ("::1", "escrito errado"), ("nao-existe.invalid", "Não achei o computador")])
+async def test_endereco_digitado_errado_e_explicado(host, message):
+    with pytest.raises(ObsOffline, match=message):
+        await ObsClient.open(host, 4455, "", timeout_s=5, on_event=lambda *_: None)
+
+
 async def test_erro_do_obs_vira_texto_em_portugues_e_lote_continua(obs):
     with pytest.raises(ObsRequestError, match="Não existe mais no OBS") as error:
         await obs.call("GetInputMute", inputName="não tem")

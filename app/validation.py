@@ -26,6 +26,11 @@ def explain(error: ValidationError) -> str:
     problems = []
     for item in error.errors():
         field = ".".join(str(part) for part in item["loc"]) or "argumentos"
-        text = _TEXTS.get(item["type"]) or _KINDS.get(item["type"].split("_")[0]) or item["msg"]
-        problems.append(f"{field}: {text.format(**item.get('ctx', {})).replace(' or ', ' ou ')}")
+        context = item.get("ctx", {})
+        if item["type"] == "value_error":  # validação nossa: o texto já está pronto
+            text = str(context["error"])
+        else:
+            text = _TEXTS.get(item["type"]) or _KINDS.get(item["type"].split("_")[0]) or item["msg"]
+            text = text.format(**context).replace(" or ", " ou ")
+        problems.append(f"{field}: {text}")
     return "; ".join(problems)

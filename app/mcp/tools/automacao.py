@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app import control, ops, settings_store
+from app.automation import scheduler
 from app.db.models import Sponsor
 from app.mcp.registry import ToolCtx, tool
 from app.mcp.tools.obs import ASK_FIRST, Confirmacao, Vazio, ask
@@ -25,13 +26,7 @@ async def modo_automatico_status(ctx: ToolCtx, _args: Vazio) -> dict:
 
 
 async def _confirm_on(_ctx: ToolCtx, _args: Confirmacao) -> tuple[str, str]:
-    cfg = settings_store.automation()
-    parts = []
-    if cfg.noticia_ativa:
-        parts.append(f"1 notícia aos {cfg.noticia_offset_min:g} min")
-    if cfg.patrocinador_ativo:
-        parts.append(f"1 patrocinador aos {cfg.patrocinador_offset_min:g} min")
-    return ask(f"ligar o modo automático (a cada {cfg.bloco_minutos} min: {' e '.join(parts) or 'nada configurado'})")
+    return ask(f"ligar o modo automático ({scheduler.describe(settings_store.automation())})")
 
 
 @tool("ligar_modo_automatico", title="Ligar modo automático", permission="modo_automatico", model=Confirmacao,

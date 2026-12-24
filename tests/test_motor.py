@@ -524,19 +524,81 @@ async def test_noticia_que_aparece_dentro_do_prazo_ainda_entra(engine, clock):
     assert displays() == [("noticia", "CHEGOU AGORA", "exibido")]
 
 
-async def test_noticia_bloqueada_depois_de_preparada_nao_entra(engine, clock):
+@pytest.mark.parametrize("reason", ["bloqueada", "exibida à mão", "apagada"])
+async def test_noticia_preparada_que_deixou_de_valer_da_lugar_a_outra(engine, clock, reason):
     configure(noticia_ativa=True)
-    blocked = add_news("Bloqueada")
+    add_news("Reserva", minutes_ago=30)
+    chosen = add_news("Escolhida", minutes_ago=1)
     engine.turn_on(SYSTEM_PRINCIPAL)
     clock.at(1.6)
     await engine.tick()
     await eventually(lambda: any(slot.prepared for slot in engine.slots.values()))
+    if reason == "exibida à mão":
+        engine.insert_news_now(chosen)
+        await finished(engine)
     with db_session() as session:
-        session.get(NewsItem, blocked).blocked = True
+        if reason == "bloqueada":
+            session.get(NewsItem, chosen).blocked = True
+        elif reason == "apagada":
+            session.delete(session.get(NewsItem, chosen))
     clock.at(2)
     await engine.tick()
     await eventually(lambda: not any(slot.preparing for slot in engine.slots.values()))
-    assert not engine.busy and displays() == []
+    await engine.tick()
+    await finished(engine)
+    assert displays()[-1] == ("noticia", "RESERVA", "exibido")
+
+
+async def test_site_lento_segura_a_vez_da_noticia_e_e_explicado(engine, clock, monkeypatch):
+    configure(noticia_ativa=True)
+    answer, calls = asyncio.Event(), []
+
+    async def slow(*_args):
+        calls.append(1)
+        await answer.wait()
+        return None, "o site não respondeu"
+
+    monkeypatch.setattr("app.news.collector.prepare_news", slow)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    for minutes in (1.6, 2, 3, 5):
+        clock.at(minutes)
+        await engine.tick()
+        await asyncio.sleep(0)
+    assert len(calls) == 1 and not engine.busy  # uma preparação de cada vez
+    clock.at(9)
+    await engine.tick()
+    assert last_display().reason == "a preparação da notícia demorou demais"
+    answer.set()
+
+
+async def test_relogio_do_pc_acertado_para_tras_nao_para_a_automacao(engine, clock, add_video):
+    """PC 3 h adiantado e depois acertado: os horários dessas 3 h já constavam como feitos."""
+    configure(patrocinador_ativo=True, intervalo_minimo_entre_insercoes_s=60)
+    for name in ("Mercado Exemplo", "Padaria Exemplo"):
+        add_video(name)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    clock.at(7)
+    await engine.tick()
+    await finished(engine)
+    engine.last_insertion_end += timedelta(hours=3)  # a hora em que terminou, pelo relógio errado
+    with db_session() as session:
+        session.query(Sponsor).filter(Sponsor.show_count == 1).one().last_shown_at += timedelta(hours=3)
+    clock.at(-180)
+    await engine.tick()
+    assert "relógio" in engine.events[-1].text
+    clock.at(-173)
+    await engine.tick()
+    await finished(engine)
+    assert [result for *_, result in displays()] == ["exibido", "exibido"]
+    assert sponsors.next_in_rotation().name == "Padaria Exemplo"  # a exibição "no futuro" não prende o rodízio
+
+
+async def test_o_ultimo_erro_diz_quando_foi(engine, clock, add_video):
+    add_video("Vídeo quebrado", None)
+    clock.at(3)
+    engine.insert_sponsor_now(1)
+    await finished(engine)
+    assert engine.status()["ultimo_erro"].startswith(f"{clock():%d/%m} 14:03, Patrocinador 'Vídeo quebrado': ")
 
 
 async def test_fora_da_camera_espera_e_entra_quando_volta(engine, services, sim, simulator, clock):

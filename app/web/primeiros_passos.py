@@ -37,8 +37,8 @@ class Step:
 async def list_steps(services: Services) -> list[Step]:
     state = services.obs.state
     connected = Step("OBS conectado", state.connected, "Tudo certo." if state.connected else (
-        f"{state.error}. No OBS: menu Ferramentas, Configurações do servidor WebSocket, marque 'Ativar servidor WebSocket'. "
-        "A porta e a senha ficam no botão 'Mostrar informações de conexão'."),
+        f"{state.error} No OBS, em Ferramentas > Configurações do servidor WebSocket, marque 'Ativar servidor WebSocket'; "
+        "a porta e a senha ficam no botão 'Mostrar informações de conexão'."),
         [] if state.connected else [Action("Digitar porta e senha", "/sistema", link=True)])
     obs_steps = (_cameras, _scenes, _gc, _sound)
     titles = ("Câmeras escolhidas", "Cenas do sistema criadas no OBS", "GC em cima das câmeras", "Som da rádio")

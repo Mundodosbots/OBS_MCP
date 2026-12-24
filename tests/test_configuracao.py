@@ -6,9 +6,11 @@ import logging
 from contextlib import contextmanager
 
 import pytest
+from pydantic import ValidationError
 
 from app import ops, settings_store
-from app.settings_store import KEY_AUTOMATION, KEY_GC, KEY_ROLES, KEY_SYSTEM, AutomationConfig
+from app.settings_store import KEY_AUTOMATION, KEY_GC, KEY_ROLES, KEY_SYSTEM, AutomationConfig, SystemConfig
+from app.validation import explain
 from tests.conftest import eventually
 
 # Configuração de verdade com campos que esta versão não aceita (banco mexido à mão, volta de versão...)
@@ -88,3 +90,15 @@ def test_leitura_que_demora_nao_desfaz_uma_gravacao(env, monkeypatch):
     monkeypatch.setattr(settings_store, "db_session", slow)
     settings_store.get_raw("chave")
     assert settings_store.get_raw("chave") == "novo"
+
+
+@pytest.mark.parametrize("host", ["192.168.0.10:4455", "http://192.168.0.10", "pc da rádio", "a/b", "::1", "[::1"])
+def test_endereco_do_obs_escrito_errado_e_recusado(host):
+    with pytest.raises(ValidationError) as error:
+        SystemConfig(obs_host=host)
+    assert "sem http:// e sem a porta" in explain(error.value) and "Value error" not in explain(error.value)
+
+
+@pytest.mark.parametrize("host", ["", "127.0.0.1", " pc-do-obs ", "obs.local", "[::1]"])
+def test_enderecos_do_obs_que_valem(host):
+    assert SystemConfig(obs_host=host).obs_host == host.strip()

@@ -41,6 +41,8 @@ def parse_feed(content: bytes | str, base_url: str = "") -> list[FeedEntry]:
     # sanitize_html=False: o sanitizador do feedparser apaga o `srcset` (e com ele a foto grande).
     # O HTML do feed nunca é exibido; só extraímos a URL da imagem e o texto puro.
     parsed = feedparser.parse(content, sanitize_html=False)
+    if not parsed.get("version"):  # página de manutenção ou de bloqueio, resposta vazia...
+        raise ValueError("o endereço respondeu, mas não é um feed de notícias (RSS)")
     entries: list[FeedEntry] = []
     for item in parsed.entries:
         title = html.unescape(item.get("title", "") or "").strip()

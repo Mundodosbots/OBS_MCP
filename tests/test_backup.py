@@ -285,6 +285,7 @@ async def test_parar_o_servico_no_meio_nao_espera_nem_deixa_resto(env, monkeypat
     ("22 09:00", "24 07:30", True),  # PC desligado de madrugada: sai quando ligar
     ("23 15:00", "24 02:00", False),  # feita pelo botão à tarde
     ("24 02:50", "24 03:01", True),
+    ("28 03:05", "24 10:00", True),  # feita com o relógio do PC adiantado: não vale
 ])
 def test_uma_copia_por_dia_na_primeira_chance_depois_das_3h(env, last, now, due):
     def when(text: str) -> datetime:

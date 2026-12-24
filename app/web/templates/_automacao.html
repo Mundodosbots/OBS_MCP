@@ -1,12 +1,12 @@
 <div class="mode state-{{ auto.estado }}">{{ auto.estado_texto }}</div>
 {% if auto.estado == 'PAUSADO_MANUAL' %}
-<p class="muted">{% if auto.ultima_intervencao_manual %}{{ auto.ultima_intervencao_manual.descricao|capitalize }}. {% endif %}{% if auto.retomada_automatica %}Cada nova troca de cena no OBS recomeça a contagem. {% endif %}Para voltar já, use LIGAR.</p>
+<p class="muted">{% if auto.ultima_intervencao_manual %}O que mudou: {{ auto.ultima_intervencao_manual.descricao }}. {% endif %}{% if auto.retomada_automatica %}Cada nova troca de cena no OBS recomeça a contagem. {% endif %}Para voltar já, use LIGAR.</p>
 {% endif %}
 <dl class="kv">
   <dt>Próximos</dt>
   <dd class="pill-list">{% for evento in auto.proximos_eventos %}<span class="badge">{{ evento }}</span>{% else %}<span class="muted">nada marcado</span>{% endfor %}</dd>
   <dt>Agora</dt>
-  <dd>{% if auto.insercao_atual %}<b>{{ auto.insercao_atual.titulo }}</b> <span class="muted">({{ auto.insercao_atual.tipo }}, {{ auto.insercao_atual.etapa }})</span>{% else %}<span class="muted">nada em exibição</span>{% endif %}</dd>
+  <dd>{% if auto.insercao_atual %}<b>{{ auto.insercao_atual.titulo }}</b> <span class="muted">({{ 'notícia' if auto.insercao_atual.tipo == 'noticia' else 'patrocinador' }}, {{ auto.insercao_atual.etapa }})</span>{% else %}<span class="muted">nada em exibição</span>{% endif %}</dd>
   {% if auto.ultimo_erro %}<dt>Último erro</dt><dd class="muted">{{ auto.ultimo_erro }}</dd>{% endif %}
 </dl>
 {% if auto.alertas_papeis %}
