@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Tokens{% endblock %}
+{% block content %}
+<h1>Ligar o Claude e outros programas</h1>
+
+{% if novo_token %}
+<section class="card">
+  <h2>Token criado</h2>
+  <p>Copie agora. <b>Ele não será mostrado de novo.</b></p>
+  <div class="token-box" id="novo-token">{{ novo_token }}</div>
+  <button type="button" data-copy="#novo-token">Copiar</button>
+  <p class="help">No programa, use o endereço <code>{{ mcp_url }}</code> e o cabeçalho <code>Authorization: Bearer</code> seguido do token.</p>
+</section>
+{% endif %}
+
+<div class="grid two">
+  <section class="card">
+    <h2>Claude</h2>
+    <p>No Claude: Configurações → Conectores → Adicionar conector personalizado. Em endereço, cole:</p>
+    <div class="token-box" id="mcp-url">{{ mcp_url }}</div>
+    <button type="button" data-copy="#mcp-url">Copiar endereço</button>
+    <p class="help">Ele abre a tela de login deste painel, e o Claude passa a poder o mesmo que o usuário que entrar. O endereço precisa ser público e começar com https (tela Sistema).</p>
+    <h3>Ligados agora</h3>
+    <table>
+      {% for client_id, usuario, usado in conexoes %}
+      <tr>
+        <td><b>{{ clientes.get(client_id, client_id) }}</b><br><span class="muted">{{ usuario }}{% if usado %} · último uso {{ fmt(usado, '%d/%m %H:%M') }}{% endif %}</span></td>
+        <td class="right">{{ ui.acao('/tokens/oauth/revogar', 'Desligar', 'small danger', 'Desligar? Para voltar, será preciso entrar de novo.', {'client_id': client_id, 'usuario': usuario}) }}</td>
+      </tr>
+      {% else %}
+      <tr><td class="muted">Nenhum.</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Outro programa: criar um token</h2>
+    <form method="post" action="/tokens/novo">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ ui.campo('Onde vai ser usado', 'nome', required='', maxlength=120, placeholder='Assistente do estúdio') }}
+      {{ ui.campo('Vale por quantos dias (em branco = até alguém revogar)', 'validade_dias', '', 'number', min=1, max=3650) }}
+      {{ ui.marcar('Limitar o que ele pode fazer (sem marcar, pode o mesmo que você)', 'restringir', False) }}
+      <fieldset>
+        <legend>Se limitar, ele pode</legend>
+        <div class="checks">{% for p in permitidas %}{{ ui.marcar(PERMISSOES[p], 'permissoes', False, p) }}{% endfor %}</div>
+      </fieldset>
+      <button class="primary" type="submit">Criar token</button>
+    </form>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Tokens criados</h2>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Nome</th><th>Usuário</th><th>Pode</th><th>Validade</th><th>Último uso</th><th>Situação</th><th></th></tr>
+    {% for t, u in tokens %}
+    <tr>
+      <td>{{ t.name }}<br><span class="mono muted">{{ t.token_hint }}</span></td>
+      <td>{{ u.username }}</td>
+      <td class="muted">{{ 'o mesmo que o usuário' if t.permissions is none else ui.pode(t.permissions) }}</td>
+      <td class="muted">{{ fmt(t.expires_at, '%d/%m/%Y') if t.expires_at else 'sem prazo' }}</td>
+      <td class="muted">{{ fmt(t.last_used_at, '%d/%m %H:%M') }}{% if t.last_used_ip %}<br>{{ t.last_used_ip }}{% endif %}</td>
+      <td>{% if t.revoked_at %}<span class="badge">revogado</span>{% elif t.expires_at and t.expires_at < agora %}<span class="badge warn">vencido</span>{% else %}<span class="badge ok">ativo</span>{% endif %}</td>
+      <td class="right">{% if not t.revoked_at %}{{ ui.acao('/tokens/%d/revogar' % t.id, 'Revogar', 'small danger', "Revogar o token '%s'? Quem usa ele perde o acesso na hora." % t.name) }}{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="7" class="muted">Nenhum.</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endblock %}

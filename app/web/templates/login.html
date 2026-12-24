@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Entrar{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <div class="card login-card">
+    <div class="brand"><span class="dot"></span> OBS Agente <small>93 FM</small></div>
+    {% if aviso %}<p>{{ aviso }}</p>{% endif %}
+    {% if mensagem %}<div class="flash erro" role="alert">{{ mensagem }}</div>{% endif %}
+    <form method="post" action="{{ action or '/login' }}">
+      <input type="hidden" name="csrf" value="{{ pre_csrf }}">
+      <input type="hidden" name="next" value="{{ next_url }}">
+      {% for k, v in (extra or {}).items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <label for="f-usuario">Usuário</label>
+      <input id="f-usuario" type="text" name="usuario" value="{{ usuario or '' }}" required autofocus autocapitalize="none" autocomplete="username">
+      <label for="f-senha">Senha</label>
+      <input id="f-senha" type="password" name="senha" required autocomplete="current-password">
+      <button class="primary wide" type="submit">Entrar</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

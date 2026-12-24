@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Artes{% endblock %}
+{% set ACEITA = 'image/jpeg,image/png,image/webp,video/mp4,video/quicktime' %}
+{% block content %}
+<h1>Artes</h1>
+<p class="muted">Fotos, logos e vídeos recebidos, e as artes criadas pelo Claude. Nada daqui entra no ar antes de ser entregue a um patrocinador.</p>
+
+<div class="grid two">
+  <section class="card">
+    <h2>Enviar deste aparelho</h2>
+    <form method="post" action="/artes/enviar" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="f-arquivo">Imagem (PNG, JPG, WEBP) ou vídeo (MP4, MOV)</label>
+      <input id="f-arquivo" type="file" name="arquivo" multiple required accept="{{ ACEITA }}">
+      <button class="primary" type="submit">Enviar</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Receber de outra pessoa</h2>
+    {% if link_envio %}
+    <p>Mande este link. Quem abrir envia o arquivo sem precisar de login. Vale por {{ link_minutos }} minutos.</p>
+    {% if link_local %}<div class="flash warn">Sem o endereço público configurado (tela Sistema), este link só abre neste PC.</div>{% endif %}
+    <div class="token-box" id="link-envio">{{ link_envio }}</div>
+    <button type="button" data-copy="#link-envio">Copiar link</button>
+    {% else %}
+    <p class="muted">Gere um link para o cliente ou a equipe mandar foto, logo ou vídeo pelo celular.</p>
+    {{ ui.acao('/artes/link', 'Gerar link de envio') }}
+    {% endif %}
+  </section>
+</div>
+
+<div class="art-grid">
+  {% for a in artes %}
+  <article class="card art">
+    <a class="art-view" href="/artes/{{ a.id }}/arquivo" target="_blank" rel="noopener">
+      {% if a.kind == 'imagem' %}<img src="/artes/{{ a.id }}/miniatura" alt="{{ a.name }}" loading="lazy">{% else %}<span>▶ Ver vídeo</span>{% endif %}
+    </a>
+    <div class="art-name">{{ a.name }}</div>
+    <div class="muted art-info">nº {{ a.id }} · {{ origens.get(a.origin, a.origin) }}{% if a.width %} · {{ a.width }}×{{ a.height }}{% endif %}<br>{{ fmt(a.created_at) }}{% if a.created_by %} · {{ a.created_by }}{% endif %}</div>
+    {% if patrocinadores %}
+    <form method="post" action="/artes/{{ a.id }}/usar" data-confirm="Usar esta arte no patrocinador escolhido? Em tela cheia, ele já entra no rodízio.">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <select name="patrocinador" required aria-label="Patrocinador">
+        <option value="">Usar no patrocinador…</option>
+        {% for p in patrocinadores %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+      </select>
+      <div class="actions">
+        <select name="como" aria-label="Como usar"><option value="tela_cheia">em tela cheia</option>{% if a.kind == 'imagem' %}<option value="logo">como logo do card</option>{% endif %}</select>
+        <button class="small" type="submit">Usar</button>
+      </div>
+    </form>
+    {% endif %}
+    {{ ui.acao('/artes/%d/excluir' % a.id, 'Excluir', 'link', 'Excluir esta arte da biblioteca? Não dá para desfazer. Patrocinadores que já usam continuam com a cópia deles.') }}
+  </article>
+  {% else %}
+  <p class="muted">Nenhuma arte ainda. Envie um arquivo ou peça uma ao Claude.</p>
+  {% endfor %}
+</div>
+{% if artes and not patrocinadores %}<p class="muted">Para usar uma arte, <a href="/patrocinadores/novo">cadastre um patrocinador</a>.</p>{% endif %}
+{% endblock %}

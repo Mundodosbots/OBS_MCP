@@ -189,7 +189,7 @@ async def authorize_submit(request: Request):
     principal = await load_principal(request)
     if principal is None:
         return _login_page(request, v, params, "Sua sessão expirou. Entre de novo.")
-    if not await verify_csrf(request, form):
+    if not verify_csrf(request, form):
         return render(request, "erro.html", status_code=400, titulo="Formulário expirado",
                       mensagem="Volte ao Claude e tente conectar de novo.")
     ip = client_ip(request)

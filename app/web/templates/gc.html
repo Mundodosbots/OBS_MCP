@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}GC{% endblock %}
+{% block content %}
+<h1>GC</h1>
+<p class="muted">O que aparece por cima das câmeras: o letreiro com as notícias, o relógio e o cartão do programa.</p>
+{% if gc_erro %}<div class="flash erro">A última atualização não chegou na tela: {{ gc_erro }}</div>{% endif %}
+<div class="grid two">
+  <section class="card">
+    <form method="post" action="/gc">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ ui.marcar('Mostrar o GC', 'visivel', gc.visivel) }}
+      <fieldset>
+        <legend>Partes</legend>
+        {{ ui.marcar('Letreiro de notícias', 'letreiro', gc.letreiro) }}
+        {{ ui.marcar('Relógio', 'relogio', gc.relogio) }}
+        {{ ui.marcar('Cartão do programa', 'cartao', gc.cartao) }}
+      </fieldset>
+      <fieldset>
+        <legend>Cartão do programa</legend>
+        {{ ui.campo('Programa', 'programa', gc.programa, maxlength=80) }}
+        {{ ui.campo('Apresentador', 'apresentador', gc.apresentador, maxlength=80) }}
+        {{ ui.campo('Frase', 'frase', gc.frase, maxlength=120) }}
+        <p class="help">Com os três campos vazios o cartão não aparece.{% if esconde_cartao %} Ele também sai da frente enquanto uma notícia ou um patrocinador está no ar.{% endif %}</p>
+      </fieldset>
+      <button class="primary" type="submit">Salvar e mostrar</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Nas câmeras</h2>
+    <p>O GC é uma cena do OBS que entra por cima das câmeras. Se uma câmera nova ainda não tem o GC, use este botão. Nas que já têm, nada muda.</p>
+    {{ ui.acao('/gc/colocar', 'Colocar o GC nas câmeras') }}
+    {% if principal.has('ver_estado') %}
+    <h3>Como está no ar</h3>
+    <button type="button" data-snapshot>Ver imagem da saída</button>
+    <p id="snap-msg" class="help"></p>
+    <img id="snap" class="snapshot" alt="Saída do OBS" hidden>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

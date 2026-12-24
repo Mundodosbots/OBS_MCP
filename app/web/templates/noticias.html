@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Notícias{% endblock %}
+{% block content %}
+<div class="title-row">
+  <h1>Notícias</h1>
+  <div class="actions">
+    {{ ui.acao('/noticias/coletar', 'Buscar agora') }}
+    {{ ui.acao('/noticias/inserir', 'Exibir a próxima agora', 'primary', 'Colocar no ar agora a próxima notícia da vez?') }}
+  </div>
+</div>
+<section class="card">
+  <dl class="kv">
+    <dt>Última busca</dt><dd>{{ fmt(coleta.last_success_at) }}{% if coleta.last_source %} <span class="muted">({{ coleta.last_source }})</span>{% endif %}</dd>
+    {% if coleta.last_error %}<dt>Aviso</dt><dd class="muted wrap">{{ coleta.last_error }}</dd>{% endif %}
+  </dl>
+  <p class="help">Entra a mais recente das últimas {{ cfg.noticia_janela_horas }} horas que ainda não foi exibida hoje. Se todas já foram, repete a mais recente. Uma notícia bloqueada nunca entra.</p>
+</section>
+<section class="card table-wrap">
+  <table class="cards">
+    {% for n in noticias %}
+    <tr>
+      <td>{% if n.imagem %}<img class="thumb" src="{{ n.imagem }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="badge warn">sem imagem</span>{% endif %}</td>
+      <td><a href="{{ n.link }}" target="_blank" rel="noopener noreferrer">{{ n.titulo }}</a><br><span class="muted">{{ n.publicada_em or 'sem data' }}{% if n.exibicoes %} · exibida {{ n.exibicoes }} vez{{ 'es' if n.exibicoes > 1 }}{% endif %}</span></td>
+      <td class="pill-list">
+        {% if n.bloqueada %}<span class="badge danger">bloqueada</span>{% endif %}
+        {% if n.exibida_hoje %}<span class="badge ok">exibida hoje</span>{% endif %}
+        {% if n.elegivel %}<span class="badge">na fila</span>{% elif not n.dentro_da_janela %}<span class="badge">antiga</span>{% endif %}
+      </td>
+      <td class="actions">
+        {% if n.bloqueada %}
+        {{ ui.acao('/noticias/%d/desbloquear' % n.id, 'Desbloquear', 'small') }}
+        {% else %}
+        {{ ui.acao('/noticias/%d/bloquear' % n.id, 'Bloquear', 'small') }}
+        {{ ui.acao('/noticias/%d/inserir' % n.id, 'Exibir agora', 'small primary', 'Colocar esta notícia no ar agora?') }}
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td class="muted">Nenhuma notícia ainda. Use "Buscar agora".</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}

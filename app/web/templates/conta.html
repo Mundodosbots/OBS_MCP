@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Minha conta{% endblock %}
+{% block content %}
+<h1>Minha conta</h1>
+<div class="grid two">
+  <section class="card">
+    <h2>{{ principal.username }}</h2>
+    <p class="muted">{{ PAPEIS[principal.role] }}. Pode:</p>
+    <ul>{% for p in principal.permissions|sort %}<li>{{ PERMISSOES[p] }}</li>{% endfor %}</ul>
+  </section>
+  <section class="card">
+    <h2>Trocar a senha</h2>
+    <form method="post" action="/conta/senha">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ ui.campo('Senha atual', 'atual', '', 'password', required='', autocomplete='current-password') }}
+      {{ ui.campo('Senha nova (10 letras ou mais)', 'nova', '', 'password', required='', minlength=10, autocomplete='new-password') }}
+      {{ ui.campo('Senha nova, de novo', 'confirmacao', '', 'password', required='', minlength=10, autocomplete='new-password') }}
+      <button class="primary" type="submit">Salvar</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

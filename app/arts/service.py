@@ -236,14 +236,14 @@ async def use_in_sponsor(art_id: int, sponsor_id: int, *, as_logo: bool = False,
     """Copia a arte para o patrocinador (tela cheia ou logo do card). Não coloca nada no ar."""
     art = get_art(art_id)
     path = art_file(art)
-    data = await asyncio.to_thread(path.read_bytes)
     media = get_settings().media_dir
-    if as_logo:
-        if art.kind != "imagem":
-            raise ArtError("O logo precisa ser uma imagem.")
-        sponsor = await sponsors.save_logo(sponsor_id, path.name, data, media)
-        return f"'{art.name}' agora é o logo de '{sponsor.name}'."
-    sponsor = await sponsors.save_material_file(sponsor_id, path.name, data, media)
+    if as_logo and art.kind != "imagem":
+        raise ArtError("O logo precisa ser uma imagem.")
+    with path.open("rb") as content:
+        if as_logo:
+            sponsor = await sponsors.save_logo(sponsor_id, path.name, content, media)
+            return f"'{art.name}' agora é o logo de '{sponsor.name}'."
+        sponsor = await sponsors.save_material_file(sponsor_id, path.name, content, media)
     if activate:
         sponsor = sponsors.set_active(sponsor_id, True)
     if sponsor.active:

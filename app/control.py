@@ -59,7 +59,7 @@ def clock(seconds: int) -> str:
 # ------------------------------------------------------------------ leitura
 def general_state(services: Services) -> dict[str, Any]:
     state, roles, conn = services.obs.state, settings_store.roles(), services.obs.connection
-    health, stats = services.stream.health(), state.stats
+    health, stats, backup = services.stream.health(), state.stats, services.backup.status()
 
     def scene(found: Scene | None) -> dict[str, Any] | None:
         return {"cena": found.name, "papel": resolver.role_of(state, roles, found)} if found else None
@@ -86,6 +86,7 @@ def general_state(services: Services) -> dict[str, Any]:
         } if state.connected else None,
         "gc": {**settings_store.gc().model_dump(), "erro": services.gc.error or None},
         "modo_automatico": services.engine.status(),
+        "copia_seguranca": {key: backup[key] for key in ("situacao", "ultima")},
         "hora_local": now_local().strftime("%d/%m/%Y %H:%M:%S"),
     }
 

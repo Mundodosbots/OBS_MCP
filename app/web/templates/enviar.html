@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Enviar arquivo{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <div class="card login-card">
+    <div class="brand"><span class="dot"></span> Rádio 93 FM <small>envio de arquivo</small></div>
+    {% if invalido %}
+    <div class="flash erro">{{ invalido }}</div>
+    {% else %}
+    {% if recebidos %}
+    <div class="flash ok"><b>Recebido!</b>
+      {% for a in recebidos %}<div>nº {{ a.id }} · {{ a.name }}</div>{% endfor %}
+      Agora avise quem pediu que você já enviou.</div>
+    {% endif %}
+    {% for e in erros or [] %}<div class="flash erro">{{ e }}</div>{% endfor %}
+    {% if motivo %}<p>Enviar: <b>{{ motivo }}</b></p>{% endif %}
+    <form method="post" action="/enviar/{{ codigo }}" enctype="multipart/form-data">
+      <label for="f-arquivo">{{ 'Enviar mais' if recebidos else 'Escolha a foto, o logo ou o vídeo' }}</label>
+      <input id="f-arquivo" type="file" name="arquivo" multiple required accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime">
+      <button class="primary wide" type="submit">Enviar</button>
+    </form>
+    <p class="help">Imagem PNG, JPG ou WEBP, ou vídeo MP4 ou MOV. Até {{ max_arquivos }} arquivos e {{ max_mb }} MB por envio. Não feche a página até aparecer "Recebido".</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

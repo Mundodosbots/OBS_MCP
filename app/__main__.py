@@ -1,0 +1,168 @@
+"""Linha de comando: `python -m app <comando>` (sem comando, sobe o sistema)."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import sys
+import threading
+
+from sqlalchemy import select
+
+from app import settings_store
+from app.auth.passwords import MIN_PASSWORD_LENGTH, WeakPassword, hash_password, validate_password
+from app.auth.permissions import ROLE_SUPERADMIN
+from app.auth.sessions import destroy_user_sessions
+from app.auth.users import UserError, check_username, create_user, normalize_username
+from app.backup import BackupError, upgrade_database
+from app.config import get_settings
+from app.db.models import LoginAttempt, User
+from app.db.session import db_session, init_engine
+from app.restore import restore
+
+SHUTDOWN_S = 5  # espera por conexões abertas; depois disso o modo automático devolve a câmera
+
+
+def _open_database() -> None:
+    settings = get_settings()
+    settings.ensure_dirs()
+    upgrade_database(settings)
+    init_engine(settings.effective_database_url)
+    settings_store.clear_cache()
+
+
+def _find_user(username: str) -> User | None:
+    with db_session() as session:
+        return session.scalar(select(User).where(User.username == username))
+
+
+def _ask_username() -> str:
+    while True:
+        try:
+            return check_username(input("Usuário do superadmin: "))
+        except UserError as exc:
+            print(exc, "Tente de novo.")
+
+
+def _ask_password() -> str:
+    while True:
+        password = getpass.getpass(f"Senha (mínimo {MIN_PASSWORD_LENGTH} letras; nada aparece enquanto você digita): ")
+        try:
+            validate_password(password)
+        except WeakPassword as exc:
+            print(exc, "Tente de novo.")
+            continue
+        if password == getpass.getpass("Repita a senha: "):
+            return password
+        print("As senhas não são iguais. Tente de novo.")
+
+
+def serve(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    settings = get_settings()
+    uvicorn.run("app.main:create_app", factory=True, host=args.host or settings.host, port=args.port or settings.port,
+                proxy_headers=True, forwarded_allow_ips=settings.forwarded_allow_ips,
+                log_level=settings.log_level.lower(), access_log=False, timeout_graceful_shutdown=SHUTDOWN_S)
+
+
+def migrate(_args: argparse.Namespace) -> None:
+    _open_database()
+    print("Banco pronto:", get_settings().effective_database_url)
+
+
+def restore_copy(args: argparse.Namespace) -> None:
+    print("\n".join(restore(get_settings(), args.origem)))
+    print("Agora é só ligar o serviço de novo.")
+
+
+def create_superadmin(args: argparse.Namespace) -> None:
+    _open_database()
+    if args.se_nao_existir:
+        with db_session() as session:
+            found = session.scalar(select(User).where(User.role == ROLE_SUPERADMIN, User.active.is_(True)))
+        if found is not None:
+            print(f"Já existe um superadmin ativo ('{found.username}'). Nada a fazer.")
+            return
+    username = check_username(args.usuario) if args.usuario else _ask_username()
+    if found := _find_user(username):
+        raise UserError(f"O usuário '{username}' já existe (papel: {found.role}). Para trocar a senha dele use: "
+                        "python -m app resetar-senha")
+    password = _ask_password()
+    with db_session() as session:
+        create_user(session, actor=None, username=username, password=password, role=ROLE_SUPERADMIN)
+    print(f"Superadmin '{username}' criado. Entre no painel com ele.")
+
+
+def reset_password(args: argparse.Namespace) -> None:
+    _open_database()
+    username = normalize_username(args.usuario or input("Usuário: "))
+    found = _find_user(username)
+    if found is None:
+        raise UserError(f"Usuário '{username}' não encontrado.")
+    password = _ask_password()
+    with db_session() as session:
+        user = session.get(User, found.id)
+        user.password_hash, user.active = hash_password(password), True
+        destroy_user_sessions(session, user.id)
+        session.query(LoginAttempt).filter(LoginAttempt.username == username).delete()
+    print(f"Senha de '{username}' trocada. Os bloqueios dele foram limpos e as sessões abertas, encerradas.")
+
+
+def simulator(args: argparse.Namespace) -> None:
+    from app.obs.simulator import SimulatorThread, demo
+
+    sim = SimulatorThread(demo(), args.port).start()
+    print(f"OBS simulado no ar. Na tela Sistema use: endereço 127.0.0.1, porta {sim.port}, sem senha. "
+          "Para sair, Ctrl+C.", flush=True)
+    threading.Event().wait()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m app", description="OBS Agente: painel, Claude e modo automático.")
+    parser.set_defaults(func=serve, host=None, port=None)
+    commands = parser.add_subparsers(title="comandos", metavar="")
+
+    p = commands.add_parser("serve", help="sobe o sistema (é o que o serviço do Windows faz)")
+    p.add_argument("--host")
+    p.add_argument("--port", type=int)
+
+    p = commands.add_parser("migrar", help="cria ou atualiza o banco, guardando antes uma cópia dele")
+    p.set_defaults(func=migrate)
+
+    p = commands.add_parser("restaurar", help="volta o banco e as mídias de uma cópia de segurança, com o serviço parado")
+    p.add_argument("origem", nargs="?", default="",
+                   help="pasta da cópia, ou um arquivo da pasta 'banco' (sem isto, a cópia mais nova deste PC)")
+    p.set_defaults(func=restore_copy)
+
+    p = commands.add_parser("criar-superadmin", help="cria o usuário que manda em tudo")
+    p.add_argument("--usuario")
+    p.add_argument("--se-nao-existir", action="store_true", help="não faz nada se já houver um")
+    p.set_defaults(func=create_superadmin)
+
+    p = commands.add_parser("resetar-senha", help="troca a senha de um usuário")
+    p.add_argument("--usuario")
+    p.set_defaults(func=reset_password)
+
+    p = commands.add_parser("simulador", help="abre um OBS de mentira, para conhecer o painel sem mexer no de verdade")
+    p.add_argument("--port", type=int, default=4460)
+    p.set_defaults(func=simulator)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    args = build_parser().parse_args(argv)
+    try:
+        args.func(args)
+    except (BackupError, UserError) as exc:
+        print("Não deu certo:", exc, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

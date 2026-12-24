@@ -10,6 +10,7 @@ import asyncio
 import inspect
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -92,14 +93,21 @@ class ObsService:
         await self._tasks.cancel()
 
     async def reconfigure(self) -> None:
-        """Aplica endereço, porta e senha trocados na tela Sistema."""
+        """Aplica endereço, porta e senha trocados na tela Sistema e espera o resultado da primeira tentativa."""
         new = effective_connection()
-        if new == self.connection:
+        if new == self.connection and self.state.connected:
             return
         self.connection = new
-        if self._started:
-            await self.stop()
-            await self.start()
+        if not self._started:
+            return
+        await self.stop()
+        trying = st.ObsState(error="O OBS ainda não respondeu.")
+        await self._publish(trying)
+        await self.start()
+        with suppress(TimeoutError):
+            async with asyncio.timeout(2 * get_settings().obs_timeout_s):
+                while self.state is trying:
+                    await asyncio.sleep(0.05)
 
     async def _run(self) -> None:
         timeout_s = get_settings().obs_timeout_s

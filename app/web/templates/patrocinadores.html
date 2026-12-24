@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Patrocinadores{% endblock %}
+{% set CORES = {'ok': 'ok', 'inativo': '', 'com defeito': 'danger'} %}
+{% block content %}
+<div class="title-row">
+  <h1>Patrocinadores</h1>
+  <a class="btn primary" href="/patrocinadores/novo">Novo patrocinador</a>
+</div>
+<p class="muted">Próximo da vez: <b>{{ proximo or 'nenhum está pronto para entrar' }}</b></p>
+<section class="card table-wrap">
+  <table>
+    <tr><th>Nome</th><th>Material</th><th>Validade</th><th>Exibições</th><th>Situação</th><th></th></tr>
+    {% for p in patrocinadores %}
+    <tr>
+      <td><a href="/patrocinadores/{{ p.id }}">{{ p.nome }}</a></td>
+      <td class="muted">{{ tipos[p.tipo_material].split(' (')[0] }}</td>
+      <td class="muted">{% if p.validade.inicio or p.validade.fim %}{{ p.validade.inicio or '…' }} a {{ p.validade.fim or '…' }}{% else %}sempre{% endif %}</td>
+      <td>{{ p.exibicoes }}{% if p.ultima_exibicao %} <span class="muted">(última {{ p.ultima_exibicao }})</span>{% endif %}</td>
+      <td><span class="badge {{ CORES.get(p.situacao, 'warn') }}">{{ 'no rodízio' if p.situacao == 'ok' else p.situacao }}</span>{% if p.defeito %}<br><span class="muted">{{ p.defeito }}{% if p.fora_do_rodizio_ate %} Tenta de novo às {{ p.fora_do_rodizio_ate }}.{% endif %}</span>{% endif %}</td>
+      <td class="actions">
+        {{ ui.acao('/patrocinadores/%d/ativo' % p.id, 'Desativar' if p.ativo else 'Ativar', 'small', campos={'ativo': '0' if p.ativo else '1'}) }}
+        <a class="btn small" href="/patrocinadores/{{ p.id }}">Editar</a>
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">Nenhum patrocinador cadastrado.</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endblock %}

@@ -1,0 +1,527 @@
+"""Painel web: páginas, permissões, formulários e ações."""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import re
+from pathlib import Path
+
+import pytest
+from bs4 import BeautifulSoup
+from PIL import Image
+
+from app import settings_store
+from app.db.models import AuditLog, DisplayLog, NewsItem, PersonalToken, User
+from app.db.session import db_session
+from app.main import MAX_BODY
+from app.obs import scenes
+from app.sponsors import service as sponsors
+from app.timeutil import now_utc
+from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema
+from tests.conftest import SENHA_OBS, SENHA_TESTE, act, choose_cameras, csrf_from, login, make_token, make_user
+
+PAGES = ["/", "/controle", "/gc", "/noticias", "/patrocinadores", "/patrocinadores/novo", "/patrocinadores/1", "/artes",
+         "/automacao", "/exibicoes", "/usuarios", "/usuarios/1", "/usuarios/2", "/tokens", "/auditoria", "/sistema", "/conta",
+         "/painel/estado", "/painel/automacao", "/painel/primeiros-passos", "/sistema/copia"]
+MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
+
+
+def picture(size=(320, 180), color="navy") -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", size, color).save(out, "PNG")
+    return out.getvalue()
+
+
+def text(html: str) -> str:
+    return re.sub(r"\s+", " ", BeautifulSoup(html, "html.parser").get_text(" "))
+
+
+def prepare(client) -> None:
+    """Câmeras escolhidas e cenas do sistema no OBS."""
+    choose_cameras()
+    client.portal.call(scenes.prepare, client.services.obs)
+    client.portal.call(client.services.obs.refresh)
+
+
+def audited(action: str) -> list[AuditLog]:
+    with db_session() as session:
+        return session.query(AuditLog).filter_by(action=action).all()
+
+
+def fill(client) -> None:
+    """Um pouco de tudo, para as páginas terem o que mostrar."""
+    make_user("joana", "operador", ["ver_estado", "noticias"])
+    make_token(1, "Assistente", ["ver_estado"])
+    sponsor = sponsors.create_sponsor({"name": "Ótica <Exemplo>", "material_type": "card", "active": True, "duration_s": "7,5"})
+    sponsors.set_aside(sponsor.id, "O logo não abriu.")
+    with db_session() as session:
+        session.add(NewsItem(guid="1", title="Ponte <nova>", link="https://portal.exemplo.test/1", published_at=now_utc(),
+                             image_url="", categories=[]))
+        session.add(DisplayLog(kind="patrocinador", sponsor_id=sponsor.id, sponsor_name=sponsor.name, item_title="=cmd()",
+                               trigger="manual", result="falhou", reason="O logo não abriu.", duration_s=1.5))
+    assert act(client, "/artes/enviar", files={"arquivo": ("a.png", picture(), "image/png")}).startswith("ok")
+
+
+# ------------------------------------------------------------------- entrada
+def test_login_errado(app_client):
+    make_user("diretora", "superadmin")
+    response = login(app_client, "diretora", "senha-errada-123")
+    assert response.status_code == 401
+    assert "incorretos" in response.text
+
+
+def test_login_exige_csrf(app_client):
+    make_user("diretora", "superadmin")
+    app_client.get("/login")
+    response = app_client.post("/login", data={"usuario": "diretora", "senha": SENHA_TESTE, "csrf": "x" * 30})
+    assert response.status_code == 400
+
+
+def test_sem_sessao_vai_para_o_login_e_depois_volta(app_client):
+    response = app_client.get("/exibicoes?tipo=noticia", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login?next=/exibicoes%3Ftipo%3Dnoticia"
+
+
+@pytest.mark.parametrize("target", ["https://outro.exemplo.test/", "//outro.exemplo.test/", "/\\outro.exemplo.test/"])
+def test_login_nao_manda_para_outro_site(app_client, target):
+    make_user("diretora", "superadmin")
+    page = app_client.get("/login", params={"next": target})
+    response = app_client.post("/login", data={"usuario": "diretora", "senha": SENHA_TESTE, "csrf": csrf_from(page.text),
+                                               "next": target}, follow_redirects=False)
+    assert response.headers["location"] == "/painel/primeira-pagina"
+
+
+def test_sair(panel):
+    act_page = panel.post("/sair", data={"csrf": csrf_from(panel.get("/").text)})
+    assert act_page.url.path == "/login"
+    assert panel.get("/", follow_redirects=False).status_code == 303
+
+
+# ------------------------------------------------------------------- páginas
+def test_todas_as_paginas_abrem(panel):
+    fill(panel)
+    for _ in range(2):  # com o OBS conectado e depois com ele fechado
+        for path in PAGES:
+            response = panel.get(path)
+            assert response.status_code == 200, (path, response.text[:500])
+            assert "None" not in text(response.text), path
+        panel.portal.call(panel.services.obs.stop)
+
+
+def test_nome_com_html_nao_vira_html(panel):
+    fill(panel)
+    assert "<exemplo>" not in panel.get("/patrocinadores").text.lower()
+    assert "<nova>" not in panel.get("/noticias").text
+
+
+def test_cabecalhos_de_seguranca(panel):
+    response = panel.get("/")
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert response.headers["cache-control"] == "no-store"
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_pedido_gigante_e_cortado_antes_de_encher_a_memoria(app_client):
+    for path in ("/login", "/oauth/token", "/oauth/register", "/mcp"):
+        assert app_client.post(path, content=b"x" * (MAX_BODY + 1)).status_code == 413, path
+
+
+def test_pagina_que_nao_existe(panel):
+    response = panel.get("/nao-existe", headers={"Accept": "text/html"})
+    assert response.status_code == 404 and "não existe" in response.text
+
+
+def test_saude_sem_login_nao_conta_nada_de_dentro(app_client, env):
+    response = app_client.get("/saude")
+    data = response.json()
+    assert data["status"] == "ok" and data["obs"] == {"conectado": True} and data["automacao"] == "DESLIGADO"
+    assert str(env.data_dir) not in response.text and str(env.obs_port) not in response.text
+
+
+def test_aviso_vem_do_sistema_e_nao_do_endereco(panel):
+    """Um link mandado por outra pessoa não consegue escrever um aviso dentro do painel."""
+    assert "ligue para este número" not in panel.get("/?ok=ligue para este número&erro=ligue para este número").text
+    assert act(panel, "/controle/cortar", {"cena": "CAM LADO"}).startswith("ok")
+    assert BeautifulSoup(panel.get("/").text, "html.parser").select_one(".flash[role]") is None  # só aparece uma vez
+
+
+# ---------------------------------------------------------------- permissões
+PANEL = (admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema)
+FREE = {"/", "/login", "/sair", "/conta", "/conta/senha", "/painel/primeira-pagina"}
+
+
+def test_sem_permissao_nada_abre(app_client):
+    """Toda rota do painel, de hoje ou futura, precisa recusar quem não tem permissão nenhuma."""
+    make_user("visita", "operador", [])
+    login(app_client, "visita")
+    assert app_client.get("/").url.path == "/conta"
+    csrf, checked = csrf_from(app_client.get("/conta").text), 0
+    routes = [route for module in PANEL for route in module.router.routes if route.path not in FREE]
+    for route in routes:
+        if route.path.startswith(("/enviar/", "/ver-arte/")):  # abertas pelo código do link
+            continue
+        path = re.sub(r"\{\w+\}", "1", route.path)
+        for method in route.methods:
+            response = app_client.request(method, path, data={"csrf": csrf} if method == "POST" else None,
+                                          follow_redirects=False)
+            assert response.status_code == 403, (method, path)
+            checked += 1
+    assert checked > 60
+
+
+def test_operador_so_ve_o_que_pode(app_client):
+    make_user("cameraman", "operador", ["cortar_cameras"])
+    page = app_client.get(login(app_client, "cameraman").headers["location"])
+    assert page.url.path == "/controle"
+    menu = BeautifulSoup(page.text, "html.parser").select_one("nav").get_text()
+    assert "Controle" in menu and "Sistema" not in menu and "Usuários" not in menu
+    assert "Iniciar transmissão" not in page.text and 'name="volume"' not in page.text
+    assert act(app_client, "/controle/cortar", {"cena": "CAM LADO"}).startswith("ok")
+
+
+def test_acao_sem_csrf_e_recusada(panel):
+    page = panel.post("/controle/cortar", data={"cena": "CAM LADO"})
+    assert "expirado" in page.text
+    assert panel.sim.scenes[panel.sim.program].name == "CAM FRENTE"
+
+
+# ------------------------------------------------------------------ controle
+def test_corte_pelo_painel_e_auditado(panel):
+    notice = act(panel, "/controle/cortar", {"cena": "CAM LADO", "transicao": "cut"})
+    assert notice.startswith("ok") and "CAM LADO" in notice
+    assert panel.sim.on_screen == "CAM LADO"
+    row, = audited("cortar_para")
+    assert row.username == "diretora" and row.result == "ok" and row.source == "painel"
+
+
+def test_preview_so_com_o_modo_estudio(panel):
+    assert "/controle/preview" not in panel.get("/controle").text
+    assert act(panel, "/controle/preview", {"cena": "CAM LADO"}).startswith("erro")
+    panel.sim.studio = True
+    assert act(panel, "/controle/preview", {"cena": "CAM LADO"}).startswith("ok")
+    assert "/controle/preview" in panel.get("/controle").text
+    assert "CAM LADO" in text(panel.get("/painel/estado").text)
+
+
+def test_som_e_fontes_pelo_painel(panel):
+    sound = panel.sim.input("Áudio da mesa")
+    assert act(panel, "/controle/audio", {"fonte": "Áudio da mesa", "volume": "-6,5"}).startswith("ok")
+    assert round(20 * math.log10(sound.volume), 1) == -6.5
+    assert act(panel, "/controle/audio", {"fonte": "Áudio da mesa", "ligado": "0"}).startswith("ok") and sound.muted
+    assert act(panel, "/controle/audio", {"fonte": "Áudio da mesa", "volume": "alto"}).startswith("erro")
+    webcam, scene = panel.sim.input("Webcam da frente"), panel.sim.scene("CAM FRENTE")
+    assert act(panel, "/controle/fonte", {"cena": scene.uuid, "fonte": webcam.uuid, "mostrar": "0"}).startswith("ok")
+    assert "Webcam da frente" not in panel.sim.shown_names()
+
+
+def test_transmissao_e_gravacao_pelo_painel(panel):
+    assert act(panel, "/controle/transmissao", {"acao": "iniciar"}).startswith("ok") and panel.sim.streaming
+    assert act(panel, "/controle/gravacao", {"acao": "iniciar"}).startswith("ok") and panel.sim.recording
+    page = text(panel.get("/controle").text)
+    assert "Parar transmissão" in page and "Parar gravação" in page and "NO AR" in page
+    assert act(panel, "/controle/transmissao", {"acao": "parar"}).startswith("ok") and not panel.sim.streaming
+    assert act(panel, "/controle/gravacao", {"acao": "parar"}).startswith("ok") and not panel.sim.recording
+
+
+def test_imagem_da_saida(panel):
+    response = panel.get("/painel/snapshot.jpg")
+    assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
+
+
+# ------------------------------------------------------------ modo automático
+def test_botoes_do_modo_automatico(panel):
+    assert act(panel, "/automacao/ligar").startswith("ok")
+    assert "Ligado" in text(panel.get("/painel/automacao").text)
+    assert act(panel, "/automacao/desligar").startswith("ok")
+    assert act(panel, "/automacao/panico").startswith("ok")
+    assert "Desligado" in text(panel.get("/painel/automacao").text)
+
+
+def form_of(page: str, action: str) -> dict[str, list[str]]:
+    """O que o navegador mandaria se a pessoa só apertasse o botão, sem mudar nada."""
+    form = BeautifulSoup(page, "html.parser").find("form", action=action)
+    sent: dict[str, list[str]] = {}
+    for item in form.find_all(["input", "select", "textarea"]):
+        if item.name == "select":
+            chosen = item.find("option", selected=True) or item.find("option")
+            value = chosen.get("value", chosen.get_text())
+        elif item.name == "textarea":
+            value = item.get_text()
+        elif item["type"] in ("checkbox", "radio") and not item.has_attr("checked"):
+            continue
+        else:
+            value = item.get("value", "")
+        sent.setdefault(item["name"], []).append(value)
+    return sent
+
+
+def test_salvar_as_regras_sem_mexer_nao_muda_nada(panel):
+    before = settings_store.automation()
+    assert act(panel, "/automacao/config", form_of(panel.get("/automacao").text, "/automacao/config")).startswith("ok")
+    assert settings_store.automation() == before
+
+
+def test_salvar_regras(panel):
+    data = form_of(panel.get("/automacao").text, "/automacao/config") | {
+        "bloco_minutos": "30", "noticia_offset_min": "2,5", "transicao_entrada_tipo": "cut", "transicao_saida_duracao_ms": "800",
+        "feeds": "https://portal.exemplo.test/feed\n\n https://portal.exemplo.test/outro "}
+    del data["patrocinador_ativo"]  # desmarcado
+    assert act(panel, "/automacao/config", data).startswith("ok")
+    cfg = settings_store.automation()
+    assert (cfg.bloco_minutos, cfg.noticia_offset_min, cfg.noticia_ativa, cfg.patrocinador_ativo) == (30, 2.5, True, False)
+    assert cfg.transicao_entrada.tipo == "cut" and cfg.transicao_saida.duracao_ms == 800
+    assert cfg.feeds == ["https://portal.exemplo.test/feed", "https://portal.exemplo.test/outro"]
+    # um valor fora da faixa: nada é salvo
+    assert act(panel, "/automacao/config", data | {"bloco_minutos": "1", "noticia_duracao_s": "33"}).startswith("erro")
+    assert settings_store.automation() == cfg
+
+
+def test_escolher_cameras(panel):
+    panel.portal.call(scenes.prepare, panel.services.obs)
+    page = panel.get("/automacao").text
+    front, side = panel.sim.scene("CAM FRENTE").uuid, panel.sim.scene("CAM LADO").uuid
+    offered = {box["value"] for box in BeautifulSoup(page, "html.parser").find_all("input", attrs={"name": "cameras"})}
+    assert offered == {front, side}  # as cenas do sistema não são oferecidas como câmera
+    assert "Marque" in act(panel, "/automacao/cameras")
+    assert "precisa ser uma das marcadas" in act(panel, "/automacao/cameras", {"cameras": [front], "camera_padrao": side})
+    notice = act(panel, "/automacao/cameras", {"cameras": [front, side], "camera_padrao": side,
+                                               f"janela_{front}": "Webcam da frente", f"janela_{side}": ""})
+    assert notice == "ok: Câmeras salvas: CAM FRENTE, CAM LADO."
+    roles = settings_store.roles()
+    assert [c.uuid for c in roles.cameras] == [front, side] and roles.camera_padrao.nome == "CAM LADO"
+    assert [c.janela.nome for c in roles.cameras] == ["Webcam da frente", ""]
+    page = panel.get("/automacao").text
+    assert act(panel, "/automacao/cameras", form_of(page, "/automacao/cameras")).startswith("ok")
+    assert settings_store.roles() == roles
+
+
+# ----------------------------------------------------------- primeiros passos
+def test_primeiros_passos_do_comeco_ao_fim(panel):
+    def steps() -> dict[str, bool]:
+        page = BeautifulSoup(panel.get("/painel/primeiros-passos").text, "html.parser")
+        return {li.b.get_text(): "done" in li["class"] for li in page.select("li")}
+
+    done = steps()
+    assert done.pop("OBS conectado") and not any(done.values()) and len(done) == 6
+    front = panel.sim.scene("CAM FRENTE").uuid
+    act(panel, "/automacao/cameras", {"cameras": [front], "camera_padrao": front})
+    assert act(panel, "/automacao/preparar-cenas?de=inicio").startswith("ok")
+    assert act(panel, "/gc/colocar?de=inicio").startswith("ok")
+    assert "GC (página)" in panel.sim.shown_names()
+    panel.sim.levels["Áudio da mesa"] = 0.5
+    assert act(panel, "/controle/medir-som?de=inicio").startswith("ok")
+    sponsors.create_sponsor({"name": "Mercado Exemplo", "material_type": "card", "active": True})
+    done = steps()
+    assert done.pop("Modo automático ligado") is False and all(done.values()), done
+    act(panel, "/automacao/ligar")
+    assert "Primeiros passos" not in panel.get("/").text  # tudo pronto: o quadro sai da frente
+
+
+def test_camera_sem_o_som_da_radio_tem_o_botao_que_resolve(panel):
+    prepare(panel)
+    side = panel.sim.scene("CAM LADO")
+    side.items = [i for i in side.items if i.source != panel.sim.input("Áudio da mesa").uuid]
+    page = text(panel.get("/painel/primeiros-passos").text)
+    assert "Levar o som para CAM LADO" in page
+    assert act(panel, "/controle/levar-som?de=inicio", {"cena": "CAM LADO"}).startswith("ok")
+    assert "Levar o som para CAM LADO" not in text(panel.get("/painel/primeiros-passos").text)
+
+
+# ------------------------------------------------------------------------ GC
+def test_gc_pelo_painel(panel):
+    prepare(panel)
+    data = {"visivel": "1", "letreiro": "1", "programa": "Manhã Exemplo", "apresentador": "Ana", "frase": "Bom dia"}
+    assert act(panel, "/gc", data).startswith("ok")
+    gc = settings_store.gc()
+    assert gc.visivel and gc.letreiro and not gc.relogio and gc.programa == "Manhã Exemplo"
+    assert panel.sim.vendor_events
+    assert form_of(panel.get("/gc").text, "/gc")["programa"] == ["Manhã Exemplo"]
+
+
+# ------------------------------------------------------------------- notícias
+def test_noticias_pelo_painel(panel):
+    fill(panel)
+    news_id = 1
+    assert act(panel, f"/noticias/{news_id}/bloquear").startswith("ok")
+    assert "bloqueada" in text(panel.get("/noticias").text)
+    assert act(panel, f"/noticias/{news_id}/desbloquear").startswith("ok")
+    assert act(panel, "/noticias/99/bloquear").startswith("erro")
+    assert act(panel, "/noticias/coletar").startswith("erro: A coleta falhou")  # sem internet no teste
+
+
+# ------------------------------------------------------------- patrocinadores
+def test_cadastro_de_patrocinador_com_arquivo(panel, env):
+    page = panel.post("/patrocinadores/novo", data={
+        "csrf": csrf_from(panel.get("/conta").text), "nome": "Ótica Exemplo", "tipo_material": "arquivo", "ativo": "1",
+        "duracao_s": "7,5", "validade_inicio": "2026-12-01"})
+    assert re.fullmatch(r"/patrocinadores/\d+", page.url.path) and "Agora envie o vídeo ou a imagem" in page.text
+    sponsor = sponsors.list_sponsors()[0]
+    assert sponsor.duration_s == 7.5 and str(sponsor.valid_from) == "2026-12-01"
+    back = f"/patrocinadores/{sponsor.id}"
+    assert act(panel, f"{back}/upload") == "erro: Escolha um arquivo."
+    files = {"material": ("fachada.png", picture(), "image/png"), "logo": ("logo.png", picture((50, 50)), "image/png")}
+    assert act(panel, f"{back}/upload", files=files) == "ok: Enviado: material e logo."
+    sponsor = sponsors.get_sponsor(sponsor.id)
+    assert Path(sponsor.file_path).is_file() and env.media_dir in Path(sponsor.file_path).parents
+    assert panel.get(f"{back}/logo").status_code == 200
+    assert act(panel, back, form_of(panel.get(back).text, back)).startswith("ok")
+    assert sponsors.get_sponsor(sponsor.id).duration_s == 7.5
+    assert act(panel, f"{back}/ativo", {"ativo": "0"}).startswith("ok") and not sponsors.get_sponsor(sponsor.id).active
+    assert act(panel, f"{back}/excluir").startswith("ok") and sponsors.list_sponsors() == []
+    assert panel.get(back).status_code == 404
+
+
+def test_cadastro_com_erro_volta_preenchido(panel):
+    page = panel.post("/patrocinadores/novo", data={
+        "csrf": csrf_from(panel.get("/conta").text), "nome": "Mercado Exemplo", "tipo_material": "cena", "cena": "",
+        "telefone": "(66) 3500-0000"})
+    assert 'role="alert"' in page.text and "Mercado Exemplo" in page.text and "(66) 3500-0000" in page.text
+    assert sponsors.list_sponsors() == []
+
+
+def test_arquivo_de_patrocinador_grande_demais(panel, monkeypatch):
+    sponsor = sponsors.create_sponsor({"name": "Mercado Exemplo", "material_type": "arquivo"})
+    monkeypatch.setattr("app.web.routes.conteudo.MAX_UPLOAD", -1024 * 1024 + 500)
+    files = {"material": ("video.mp4", b"x" * 5000, "video/mp4")}
+    assert "grande demais" in act(panel, f"/patrocinadores/{sponsor.id}/upload", files=files)
+    assert sponsors.get_sponsor(sponsor.id).file_path == ""
+
+
+def test_patrocinador_que_e_uma_cena_sem_o_som_da_radio(panel):
+    prepare(panel)
+    panel.sim.add_input("Banner", "image_source", panel.sim.add_scene("BANNER"))
+    panel.portal.call(panel.services.obs.refresh)
+    sponsor = sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "cena", "scene_name": "BANNER"})
+    page = panel.get(f"/patrocinadores/{sponsor.id}").text
+    assert "Levar o som da rádio para a cena" in page
+    assert act(panel, f"/patrocinadores/{sponsor.id}/som").startswith("ok")
+    assert "Levar o som da rádio para a cena" not in panel.get(f"/patrocinadores/{sponsor.id}").text
+
+
+# ------------------------------------------------------------------ exibições
+def test_planilha_de_exibicoes(panel):
+    fill(panel)
+    response = panel.get("/exibicoes.csv")
+    assert response.headers["content-type"].startswith("text/csv")
+    assert response.content.startswith("\ufeff".encode())
+    lines = response.content.decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("inicio;fim;tipo") and len(lines) == 2
+    assert ";'=cmd();" in lines[1]  # não vira fórmula no Excel
+
+
+# ------------------------------------------------------------------- usuários
+def test_criar_e_editar_usuario(panel):
+    data = {"usuario": "Joana", "nome": "Joana Exemplo", "senha": "senha-da-joana-1", "papel": "operador",
+            "permissoes": ["ver_estado", "noticias"]}
+    assert act(panel, "/usuarios/novo", data).startswith("ok")
+    with db_session() as session:
+        joana = session.query(User).filter_by(username="joana").one()
+    assert joana.permissions == ["noticias", "ver_estado"]
+    page = f"/usuarios/{joana.id}"
+    assert act(panel, page, form_of(panel.get(page).text, page) | {"permissoes": ["ver_estado"]}).startswith("ok")
+    with db_session() as session:
+        assert session.get(User, joana.id).permissions == ["ver_estado"]
+    assert "pelo menos 10" in act(panel, "/usuarios/novo", data | {"usuario": "fraco", "senha": "123"})
+    assert "não leva espaço" in act(panel, "/usuarios/novo", data | {"usuario": "João da Silva"})
+    assert "senha-da-joana-1" not in json.dumps([[r.args, r.detail] for r in audited("criar_usuario")])
+
+
+def test_salvar_o_proprio_usuario(panel):
+    page = "/usuarios/1"
+    assert act(panel, page, form_of(panel.get(page).text, page) | {"nome": "Diretora"}).startswith("ok")
+    with db_session() as session:
+        director = session.get(User, 1)
+        assert (director.display_name, director.role, director.active) == ("Diretora", "superadmin", True)
+
+
+def test_quem_edita_nao_tira_sem_querer_o_que_nao_ve(app_client):
+    """Um operador que cuida de usuários só vê as permissões que tem: as outras do colega não podem sumir."""
+    make_user("gerente", "operador", ["usuarios", "ver_estado"])
+    colleague = make_user("colega", "operador", ["ver_estado", "gc"])
+    login(app_client, "gerente")
+    page = f"/usuarios/{colleague}"
+    response = app_client.get(page)
+    if response.status_code == 403:
+        pytest.skip("operador não edita outro operador")
+    act(app_client, page, form_of(response.text, page))
+    with db_session() as session:
+        assert session.get(User, colleague).permissions == ["gc", "ver_estado"]
+
+
+def test_desativar_derruba_a_sessao(panel, app_client):
+    from fastapi.testclient import TestClient
+
+    operator = make_user("joana", "operador", ["ver_estado"])
+    other = TestClient(panel.app)
+    login(other, "joana")
+    assert other.get("/", follow_redirects=False).status_code == 200
+    page = f"/usuarios/{operator}"
+    data = form_of(panel.get(page).text, page)
+    del data["ativo"]
+    assert act(panel, page, data).startswith("ok")
+    assert other.get("/", follow_redirects=False).status_code == 303
+
+
+def test_trocar_a_propria_senha(panel):
+    data = {"atual": SENHA_TESTE, "nova": "outra-senha-456", "confirmacao": "outra-senha-456"}
+    assert "incorreta" in act(panel, "/conta/senha", data | {"atual": "errada-errada"})
+    assert "não são iguais" in act(panel, "/conta/senha", data | {"confirmacao": "diferente-789"})
+    assert act(panel, "/conta/senha", data).startswith("ok")
+    panel.cookies.clear()
+    assert login(panel, "diretora").status_code == 401
+    assert login(panel, "diretora", "outra-senha-456").status_code == 303
+
+
+# --------------------------------------------------------------------- tokens
+def test_token_aparece_uma_vez_e_funciona(panel):
+    page = panel.post("/tokens/novo", data={"csrf": csrf_from(panel.get("/tokens").text), "nome": "Assistente"}).text
+    raw = BeautifulSoup(page, "html.parser").select_one("#novo-token").get_text(strip=True)
+    assert raw.startswith("obs_pat_") and raw not in panel.get("/tokens").text
+
+    def status() -> int:
+        return panel.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                          headers={**MCP_HEADERS, "Authorization": f"Bearer {raw}"}).status_code
+
+    assert status() == 200
+    with db_session() as session:
+        token_id = session.query(PersonalToken).one().id
+    assert act(panel, f"/tokens/{token_id}/revogar").startswith("ok")
+    assert status() == 401
+
+
+def test_token_restrito_precisa_de_pelo_menos_uma_permissao(panel):
+    assert act(panel, "/tokens/novo", {"nome": "x", "restringir": "1"}).startswith("erro")
+    with db_session() as session:
+        assert session.query(PersonalToken).count() == 0
+
+
+# -------------------------------------------------------------------- sistema
+def test_senha_do_obs_nunca_aparece(panel):
+    assert SENHA_OBS not in panel.get("/sistema").text
+    data = {"obs_host": "", "obs_port": str(panel.services.settings.obs_port), "obs_password": "senha-errada-do-obs"}
+    notice = act(panel, "/sistema/obs", data)
+    assert notice.startswith("erro: Salvo, mas") and "senha" in notice.lower()
+    page = panel.get("/sistema").text
+    assert "senha-errada-do-obs" not in page and SENHA_OBS not in page
+    assert act(panel, "/sistema/obs", data | {"obs_password": SENHA_OBS}).startswith("ok: Salvo. Conectado")
+    assert act(panel, "/sistema/obs", data | {"obs_password": ""}).startswith("ok")  # em branco continua a mesma
+    assert settings_store.system().obs_password == SENHA_OBS
+    with db_session() as session:
+        trail = json.dumps([[r.args, r.detail] for r in session.query(AuditLog)], ensure_ascii=False)
+    assert "senha-errada-do-obs" not in trail and SENHA_OBS not in trail
+
+
+def test_porta_errada_do_obs(panel):
+    assert act(panel, "/sistema/obs", {"obs_port": "abc"}).startswith("erro: A porta")
+    assert act(panel, "/sistema/obs", {"obs_port": "99999"}).startswith("erro: A porta")
+    assert settings_store.system().obs_port is None
+
+
+def test_endereco_publico(panel):
+    assert act(panel, "/sistema/endereco", {"public_url": "http://obs.exemplo.test"}).startswith("erro")
+    assert act(panel, "/sistema/endereco", {"public_url": "https://obs.exemplo.test/"}).startswith("ok")
+    assert "https://obs.exemplo.test/mcp" in panel.get("/tokens").text

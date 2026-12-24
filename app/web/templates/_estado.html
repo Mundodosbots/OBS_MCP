@@ -1,0 +1,21 @@
+{% if not estado.obs.conectado %}
+<div class="flash erro"><b>OBS desconectado</b> ({{ estado.obs.endereco }}): {{ estado.obs.erro }}</div>
+{% endif %}
+{% if estado.copia_seguranca.situacao in ('falhou', 'atrasada') %}
+<div class="flash warn"><b>Cópia de segurança</b>: a última não deu certo. Veja na tela Sistema.</div>
+{% endif %}
+<div class="status-big pgm">{{ estado.program.cena if estado.program else '—' }}</div>
+{% if estado.obs.modo_estudio %}<div>Preview: <span class="pvw">{{ estado.preview.cena if estado.preview else '—' }}</span></div>{% endif %}
+<dl class="kv">
+  <dt>Transmissão</dt>
+  <dd>{% if estado.transmissao.no_ar %}<span class="badge live">NO AR {{ estado.transmissao.tempo }}</span> {% endif %}<span class="level-{{ estado.transmissao.nivel }}">{{ estado.transmissao.situacao }}</span></dd>
+  <dt>Gravação</dt>
+  <dd>{% if estado.gravacao.gravando %}<span class="badge live">{{ 'PAUSADA' if estado.gravacao.pausada else 'GRAVANDO' }} {{ estado.gravacao.tempo }}</span>{% else %}<span class="muted">parada</span>{% endif %}</dd>
+  {% if estado.computador %}
+  <dt>Computador</dt>
+  <dd class="muted">{{ estado.computador.quadros_por_segundo }} quadros/s · OBS usa {{ estado.computador.cpu_do_obs }}% do processador · {{ estado.computador.disco_livre_gb }} GB livres</dd>
+  <dt>OBS</dt>
+  <dd class="muted">{{ estado.obs.versao }} · coleção de cenas "{{ estado.obs.colecao_de_cenas }}"</dd>
+  {% endif %}
+  <dt>Hora local</dt><dd class="muted">{{ estado.hora_local }}</dd>
+</dl>

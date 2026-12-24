@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Feed fictício no formato do WordPress (RSS 2.0 + content:encoded), usado só nos testes. -->
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+  <title>Portal Exemplo &#8211; Destaques</title>
+  <link>https://portal.exemplo.test</link>
+  <description>Notícias de teste</description>
+  <item>
+    <title>Prefeitura anuncia nova ponte sobre o rio &#8220;Cuiabá&#8221; e obras começam em março do ano que vem com investimento recorde</title>
+    <link>https://portal.exemplo.test/noticia-ponte</link>
+    <pubDate>Thu, 03 Dec 2026 14:00:00 +0000</pubDate>
+    <dc:creator><![CDATA[Redação]]></dc:creator>
+    <category><![CDATA[Destaques]]></category>
+    <category><![CDATA[Cidade]]></category>
+    <guid isPermaLink="false">https://portal.exemplo.test/?p=101</guid>
+    <description><![CDATA[<p>A obra deve durar dois anos [&#8230;]</p>]]></description>
+    <content:encoded><![CDATA[<p><img draggable="false" role="img" class="emoji" alt="📸" src="https://s.w.org/images/core/emoji/15.0.3/svg/1f4f8.svg"> <img width="300" height="200" src="https://portal.exemplo.test/wp-content/uploads/ponte-300x200.jpg" srcset="https://portal.exemplo.test/wp-content/uploads/ponte-300x200.jpg 300w, https://portal.exemplo.test/wp-content/uploads/ponte-1024x683.jpg 1024w, https://portal.exemplo.test/wp-content/uploads/ponte-768x512.jpg 768w" sizes="(max-width: 300px) 100vw, 300px" /></p><p>Texto da notícia.</p>]]></content:encoded>
+  </item>
+  <item>
+    <title>Notícia sem nenhuma foto</title>
+    <link>https://portal.exemplo.test/noticia-sem-foto</link>
+    <pubDate>Thu, 03 Dec 2026 13:00:00 +0000</pubDate>
+    <category><![CDATA[Destaques]]></category>
+    <guid isPermaLink="false">https://portal.exemplo.test/?p=102</guid>
+    <description><![CDATA[<p>Só texto.</p>]]></description>
+    <content:encoded><![CDATA[<p>Só texto, sem imagem.</p><img width="1" height="1" src="https://portal.exemplo.test/pixel.gif" />]]></content:encoded>
+  </item>
+  <item>
+    <title>Feira de agricultura familiar tem lazy load</title>
+    <link>https://portal.exemplo.test/noticia-feira</link>
+    <pubDate>Thu, 03 Dec 2026 12:00:00 +0000</pubDate>
+    <category><![CDATA[Agro]]></category>
+    <guid isPermaLink="false">https://portal.exemplo.test/?p=103</guid>
+    <description><![CDATA[<p>Feira no sábado.</p>]]></description>
+    <content:encoded><![CDATA[<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-lazy-src="/wp-content/uploads/feira.jpg" alt="feira" /></p>]]></content:encoded>
+  </item>
+</channel>
+</rss>

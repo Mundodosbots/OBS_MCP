@@ -331,7 +331,7 @@ def test_copia_atrasada_avisa(env):
 async def flash_drive(env, tmp_path):
     """Cópia feita por uma instalação com usuário, patrocinador, arte e uma inserção no ar."""
     with_media(env)
-    make_user("chefe", "superadmin")
+    make_user("diretora", "superadmin")
     image = write(env.media_dir / "padrao.jpg", b"padrao")
     settings_store.save(KEY_AUTOMATION, AutomationConfig(noticia_imagem_padrao=str(image)))
     settings_store.set_raw(KEY_ENGINE_STATE, {"modo": "LIGADO"})

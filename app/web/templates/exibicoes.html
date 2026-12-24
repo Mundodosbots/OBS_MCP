@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Exibições{% endblock %}
+{% set CORES = {'exibido': 'ok', 'falhou': 'danger'} %}
+{% block content %}
+<div class="title-row">
+  <h1>O que foi ao ar</h1>
+  <a class="btn" href="/exibicoes.csv?{{ query }}">Baixar planilha (CSV)</a>
+</div>
+<form method="get" action="/exibicoes" class="card">
+  <div class="form-grid">
+    {{ ui.campo('De', 'inicio', filtro.start.isoformat(), 'date') }}
+    {{ ui.campo('Até', 'fim', filtro.end.isoformat(), 'date') }}
+    {{ ui.escolher('Tipo', 'tipo', [('', 'Todos'), ('noticia', 'Notícia'), ('patrocinador', 'Patrocinador')], filtro.kind or '') }}
+    <div><label for="f-patrocinador">Patrocinador</label>
+      <select id="f-patrocinador" name="patrocinador">
+        <option value="">Todos</option>
+        {% for s in patrocinadores %}<option value="{{ s.id }}"{{ ' selected' if filtro.sponsor_id == s.id }}>{{ s.name }}</option>{% endfor %}
+      </select></div>
+  </div>
+  <button type="submit">Filtrar</button>
+</form>
+<section class="card">
+  <p class="pill-list"><b>{{ rows|length }}</b> registro(s)
+    {% for resultado, quantos in resumo.items() %}<span class="badge {{ CORES.get(resultado, 'warn') }}">{{ resultado }}: {{ quantos }}</span>{% endfor %}</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Início</th><th>Fim</th><th>O quê</th><th>Origem</th><th>Programa</th><th>Resultado</th></tr>
+    {% for r in rows %}
+    <tr>
+      <td class="mono">{{ r.inicio }}</td>
+      <td class="mono">{{ (r.fim or '')[11:] }}</td>
+      <td>{{ r.item }}<br><span class="muted">{{ 'notícia' if r.tipo == 'noticia' else 'patrocinador' }}{% if r.patrocinador and r.patrocinador != r.item %} · {{ r.patrocinador }}{% endif %}</span></td>
+      <td class="muted">{{ r.origem }}</td>
+      <td class="muted">{{ r.programa or '' }}</td>
+      <td><span class="badge {{ CORES.get(r.resultado, 'warn') }}">{{ r.resultado }}</span>{% if r.motivo %}<br><span class="muted">{{ r.motivo }}</span>{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="6" class="muted">Nada no período.</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endblock %}

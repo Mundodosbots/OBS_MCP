@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Automação{% endblock %}
+{% macro numero(rotulo, nome) %}{{ ui.campo(rotulo, nome, cfg[nome], 'number', **limites[nome]) }}{% endmacro %}
+{% block content %}
+<h1>Automação</h1>
+{% if ignorados %}<div class="flash warn">Há configuração guardada com valor inválido, e nela vale o padrão. Salve de novo para corrigir: {{ ignorados|join('; ') }}.</div>{% endif %}
+
+<div class="grid two">
+  <section class="card">
+    <h2>Próximos horários</h2>
+    <ul class="events">
+      {% for s in proximos %}
+      <li><b>{{ fmt(s.due, '%H:%M') }}</b> · {{ 'Notícia' if s.kind == 'noticia' else 'Patrocinador' }} <span class="muted">(tenta até {{ fmt(s.deadline, '%H:%M') }})</span></li>
+      {% else %}
+      <li class="muted">Nada marcado: as duas inserções estão desligadas nas regras.</li>
+      {% endfor %}
+    </ul>
+    <p class="help">Só valem com o modo automático ligado, no Início.</p>
+  </section>
+
+  <section class="card">
+    <h2>Cenas do sistema</h2>
+    <table>
+      {% for papel, cena in cenas_do_sistema.items() %}
+      <tr><td>{{ nomes[papel] }}</td><td class="right">{% if cena %}<span class="badge ok">{{ cena.name }}</span>{% else %}<span class="badge warn">não está no OBS</span>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="help">O botão cria no OBS só o que falta. As cenas que você montou não mudam.</p>
+    {{ ui.acao('/automacao/preparar-cenas', 'Preparar cenas') }}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Câmeras</h2>
+  {% if state.connected %}
+  <p class="muted">Marque quais cenas do OBS são câmeras. O modo automático só exibe algo quando uma delas está no ar, e depois volta para ela.</p>
+  <form method="post" action="/automacao/cameras">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <table class="cards">
+      <tr><th>Cena</th><th>Câmera padrão</th><th>Imagem na janelinha da notícia</th></tr>
+      {% for cena in cenas %}
+      {% set janela = cameras[cena.uuid].janela.nome if cena.uuid in cameras else '' %}
+      <tr>
+        <td>{{ ui.marcar(cena.name, 'cameras', cena.uuid in cameras, cena.uuid) }}</td>
+        <td><label class="check"><input type="radio" name="camera_padrao" value="{{ cena.uuid }}"{{ ' checked' if cena == camera_padrao }}> <span>padrão</span></label></td>
+        <td><select name="janela_{{ cena.uuid }}" aria-label="Imagem de {{ cena.name }} na janelinha da notícia">
+          <option value="">descobrir sozinho</option>
+          {% for nome in fontes %}<option{{ ' selected' if nome == janela }}>{{ nome }}</option>{% endfor %}
+        </select></td>
+      </tr>
+      {% endfor %}
+    </table>
+    <p class="help">A câmera padrão é para onde o botão PÂNICO volta.</p>
+    <button class="primary" type="submit">Salvar câmeras</button>
+  </form>
+  {% else %}
+  <div class="flash warn">{{ state.error }} As cenas aparecem aqui quando ele conectar.</div>
+  {% if roles.cameras %}<p class="muted">Câmeras escolhidas: {{ roles.cameras|map(attribute='nome')|join(', ') }}.</p>{% endif %}
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Regras</h2>
+  <form method="post" action="/automacao/config">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset>
+      <legend>Quando entra</legend>
+      {{ ui.marcar('Exibir 1 notícia por bloco', 'noticia_ativa', cfg.noticia_ativa) }}
+      {{ ui.marcar('Exibir 1 patrocinador por bloco', 'patrocinador_ativo', cfg.patrocinador_ativo) }}
+      <div class="form-grid">
+        {{ numero('Tamanho do bloco (minutos)', 'bloco_minutos') }}
+        {{ numero('Notícia no minuto', 'noticia_offset_min') }}
+        {{ numero('Patrocinador no minuto', 'patrocinador_offset_min') }}
+        {{ numero('Se não der, tentar até o minuto', 'limite_tentativa_min') }}
+        {{ numero('Tempo entre as tentativas (segundos)', 'intervalo_tentativa_s') }}
+        {{ numero('Pausa mínima entre duas exibições (segundos)', 'intervalo_minimo_entre_insercoes_s') }}
+        {{ numero('Preparar antes da hora (segundos)', 'preparacao_s') }}
+      </div>
+      <p class="help">Os blocos começam na hora cheia. Com bloco de 10 minutos, "minuto 2" quer dizer :02, :12, :22 e assim por diante.</p>
+    </fieldset>
+    <fieldset>
+      <legend>Como aparece</legend>
+      <div class="form-grid">
+        {{ numero('Notícia no ar (segundos)', 'noticia_duracao_s') }}
+        {{ numero('Imagem, card ou cena de patrocinador (segundos)', 'patrocinador_imagem_duracao_s') }}
+        {{ numero('Vídeo de patrocinador: no máximo (segundos)', 'patrocinador_video_max_s') }}
+        {{ ui.campo('Chamada em cima do título da notícia', 'noticia_chamada', cfg.noticia_chamada, maxlength=80) }}
+        {{ ui.escolher('Entrada', 'transicao_entrada_tipo', transicoes.items(), cfg.transicao_entrada.tipo) }}
+        {{ ui.campo('Duração do esmaecer na entrada (ms)', 'transicao_entrada_duracao_ms', cfg.transicao_entrada.duracao_ms, 'number', min=50, max=5000) }}
+        {{ ui.escolher('Saída', 'transicao_saida_tipo', transicoes.items(), cfg.transicao_saida.tipo) }}
+        {{ ui.campo('Duração do esmaecer na saída (ms)', 'transicao_saida_duracao_ms', cfg.transicao_saida.duracao_ms, 'number', min=50, max=5000) }}
+      </div>
+      {{ ui.marcar('Vídeo de patrocinador entra mudo (o som da rádio continua)', 'patrocinador_sem_som', cfg.patrocinador_sem_som) }}
+      {{ ui.marcar('Esconder o cartão do programa durante a exibição', 'esconder_cartao', cfg.esconder_cartao) }}
+    </fieldset>
+    <fieldset>
+      <legend>De onde vêm as notícias</legend>
+      <label for="f-feeds">Feeds (um endereço por linha)</label>
+      <textarea id="f-feeds" name="feeds" rows="2">{{ cfg.feeds|join('\n') }}</textarea>
+      <div class="form-grid">
+        {{ ui.campo('Feed reserva, se os de cima falharem', 'feed_reserva', cfg.feed_reserva, 'url') }}
+        {{ ui.campo('Categoria aceita no feed reserva', 'feed_reserva_categoria', cfg.feed_reserva_categoria) }}
+        {{ numero('Buscar a cada (minutos)', 'coleta_intervalo_min') }}
+        {{ numero('Usar notícias das últimas (horas)', 'noticia_janela_horas') }}
+        {{ numero('Tamanho máximo do título (letras)', 'titulo_max_caracteres') }}
+        {{ numero('Apagar fotos de notícia depois de (dias)', 'limpeza_midia_dias') }}
+        {{ ui.campo('Foto para notícia sem imagem (caminho no PC)', 'noticia_imagem_padrao', cfg.noticia_imagem_padrao) }}
+      </div>
+      {{ ui.marcar('Se o feed não trouxer foto, buscar na página da notícia', 'buscar_imagem_na_pagina', cfg.buscar_imagem_na_pagina) }}
+    </fieldset>
+    <fieldset>
+      <legend>Depois de uma interrupção</legend>
+      {{ numero('Alguém trocou a cena no OBS: voltar sozinho depois de (minutos sem mexer; 0 = não voltar)', 'retomar_pausa_manual_min') }}
+      {{ ui.marcar('O sistema ou o PC reiniciou: voltar a ligar sozinho', 'retomar_apos_reinicio', cfg.retomar_apos_reinicio) }}
+    </fieldset>
+    <button class="primary" type="submit">Salvar regras</button>
+  </form>
+</section>
+{% endblock %}

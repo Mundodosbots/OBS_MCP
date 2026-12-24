@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Início{% endblock %}
+{% block content %}
+{% if passos %}
+<div data-refresh="/painel/primeiros-passos" data-interval="8000">{% include "_passos.html" %}</div>
+{% endif %}
+<div class="grid two">
+  <section class="card">
+    <h2>No ar agora</h2>
+    <div data-refresh="/painel/estado" data-interval="1500">{% include "_estado.html" %}</div>
+  </section>
+  <section class="card">
+    <h2>Modo automático</h2>
+    {% if principal.has('modo_automatico') %}
+    {% set entra = (['1 notícia'] if cfg.noticia_ativa else []) + (['1 patrocinador'] if cfg.patrocinador_ativo else []) %}
+    <div class="big-buttons">
+      {{ ui.acao('/automacao/ligar', 'LIGAR', 'success', 'Ligar o modo automático? A cada ' ~ cfg.bloco_minutos ~ ' minutos entram: ' ~ (entra|join(' e ') or 'nada (as duas inserções estão desmarcadas em Automação)') ~ '.') }}
+      {{ ui.acao('/automacao/desligar', 'DESLIGAR') }}
+      {{ ui.acao('/automacao/panico', 'PÂNICO', 'danger', 'PÂNICO: tira do ar o que o sistema colocou, volta para a câmera padrão e desliga o modo automático. A transmissão NÃO para. Confirma?') }}
+    </div>
+    {% endif %}
+    <div data-refresh="/painel/automacao" data-interval="1500">{% include "_automacao.html" %}</div>
+  </section>
+</div>
+<section class="card">
+  <div class="title-row">
+    <h2>Imagem da saída</h2>
+    <button type="button" data-snapshot>Atualizar imagem</button>
+  </div>
+  <p id="snap-msg" class="help">Mostra o que está indo ao ar no instante do clique.</p>
+  <img id="snap" class="snapshot" alt="Saída do OBS" hidden>
+</section>
+{% endblock %}

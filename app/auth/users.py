@@ -35,6 +35,14 @@ def normalize_username(username: str) -> str:
     return username.strip().lower()
 
 
+def check_username(username: str) -> str:
+    username = normalize_username(username)
+    if not USERNAME_RE.match(username):
+        raise UserError("O nome de usuário tem de 3 a 64 letras (sem acento), números, ponto, hífen ou sublinhado, e não "
+                        "leva espaço.")
+    return username
+
+
 def principal_for_user(user: User, *, kind: str, credential_id: str = "", label: str = "", ip: str = "",
                        restrict: list[str] | None = None) -> Principal:
     perms = permissions_for(user.role, user.permissions)
@@ -68,9 +76,7 @@ def create_user(
     permissions: list[str] | None = None,
     display_name: str = "",
 ) -> User:
-    username = normalize_username(username)
-    if not USERNAME_RE.match(username):
-        raise UserError("Usuário deve ter de 3 a 64 caracteres: letras, números, ponto, hífen ou sublinhado.")
+    username = check_username(username)
     if role not in (ROLE_SUPERADMIN, ROLE_ADMIN, ROLE_OPERATOR):
         raise UserError("Papel inválido.")
     if actor is not None and not can_manage(actor, role):

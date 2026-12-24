@@ -1,0 +1,18 @@
+{% if copia.em_andamento %}
+<p><span class="badge">fazendo a cópia agora…</span></p>
+{% elif copia.alerta %}
+<div class="flash erro">{{ copia.alerta }}</div>
+{% elif copia.situacao == 'nenhuma' %}
+<p class="muted">Ainda não foi feita nenhuma. A primeira sai sozinha poucos minutos depois de o sistema ligar.</p>
+{% else %}
+<p><span class="badge ok">em dia</span></p>
+{% endif %}
+<table class="cards">
+  {% for f in pastas %}
+  <tr>
+    <td class="mono wrap">{{ f.pasta }}</td>
+    <td class="muted">{{ 'última em ' ~ fmt(f.ultima, '%d/%m/%Y às %H:%M') if f.ultima else 'nenhuma ainda' }}</td>
+    <td>{% if f.erro %}<span class="badge danger">falhou</span> {{ f.erro }}{% elif f.mesmo_disco %}<span class="badge warn">mesmo disco</span> se ele queimar, esta cópia vai junto{% elif f.ultima %}<span class="badge ok">certa</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>

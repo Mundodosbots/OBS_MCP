@@ -5,7 +5,7 @@ description = "Controle e automação do OBS da Rádio 93 FM / Hits Prime: servi
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "fastapi>=0.115",
+    "fastapi>=0.165",
     "uvicorn>=0.30",
     "mcp>=2,<3",
     "jinja2>=3.1",

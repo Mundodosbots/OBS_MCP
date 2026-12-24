@@ -1,0 +1,26 @@
+<div class="mode state-{{ auto.estado }}">{{ auto.estado_texto }}</div>
+{% if auto.estado == 'PAUSADO_MANUAL' %}
+<p class="muted">{% if auto.ultima_intervencao_manual %}{{ auto.ultima_intervencao_manual.descricao|capitalize }}. {% endif %}{% if auto.retomada_automatica %}Cada nova troca de cena no OBS recomeça a contagem. {% endif %}Para voltar já, use LIGAR.</p>
+{% endif %}
+<dl class="kv">
+  <dt>Próximos</dt>
+  <dd class="pill-list">{% for evento in auto.proximos_eventos %}<span class="badge">{{ evento }}</span>{% else %}<span class="muted">nada marcado</span>{% endfor %}</dd>
+  <dt>Agora</dt>
+  <dd>{% if auto.insercao_atual %}<b>{{ auto.insercao_atual.titulo }}</b> <span class="muted">({{ auto.insercao_atual.tipo }}, {{ auto.insercao_atual.etapa }})</span>{% else %}<span class="muted">nada em exibição</span>{% endif %}</dd>
+  {% if auto.ultimo_erro %}<dt>Último erro</dt><dd class="muted">{{ auto.ultimo_erro }}</dd>{% endif %}
+</dl>
+{% if auto.alertas_papeis %}
+<div class="flash warn"><b>Falta para o modo automático funcionar:</b>
+  <ul>{% for texto in auto.alertas_papeis.values() %}<li>{{ texto }}</li>{% endfor %}</ul></div>
+{% endif %}
+{% if auto.patrocinadores_com_defeito %}
+<div class="flash warn"><b>Patrocinador com defeito</b> (os outros continuam no rodízio):
+  <ul>{% for nome, motivo in auto.patrocinadores_com_defeito.items() %}<li>{{ nome }}: {{ motivo }}</li>{% endfor %}</ul></div>
+{% endif %}
+{% if auto.alertas_configuracao %}
+<div class="flash warn"><b>Configuração com valor inválido</b> (vale o padrão até alguém salvar de novo): {{ auto.alertas_configuracao|join('; ') }}</div>
+{% endif %}
+<h3>Eventos recentes</h3>
+<ul class="events">
+  {% for evento in auto.eventos_recentes %}<li class="{{ evento.nivel }}"><span class="muted">{{ fmt_iso(evento.quando) }}</span> {{ evento.texto }}</li>{% else %}<li class="muted">nenhum ainda</li>{% endfor %}
+</ul>

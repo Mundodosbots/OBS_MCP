@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}{{ p.name if p else 'Novo patrocinador' }}{% endblock %}
+{% block content %}
+{% set d = dados or {} %}
+{% set cena = p.scene_name if p else d.get('cena', '') %}
+<p><a href="/patrocinadores">← Patrocinadores</a></p>
+<h1>{{ p.name if p else 'Novo patrocinador' }}</h1>
+{% if info and info.defeito %}
+<div class="flash erro">Não entrou no ar: {{ info.defeito }}{% if info.fora_do_rodizio_ate %} Fica fora do rodízio até {{ info.fora_do_rodizio_ate }} e depois tenta de novo.{% endif %}
+  {{ ui.acao('/patrocinadores/%d/tentar' % p.id, 'Já consertei, voltar agora', 'small') }}</div>
+{% elif problema_cena %}
+<div class="flash warn">{{ problema_cena }}
+  {{ ui.acao('/patrocinadores/%d/som' % p.id, 'Levar o som da rádio para a cena', 'small') }}</div>
+{% endif %}
+<div class="grid two">
+  <section class="card">
+    <h2>Dados</h2>
+    <form method="post" action="{{ '/patrocinadores/%d' % p.id if p else '/patrocinadores/novo' }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ ui.campo('Nome', 'nome', p.name if p else d.get('nome'), required='', maxlength=200) }}
+      {{ ui.escolher('O que aparece', 'tipo_material', tipos.items(), p.material_type if p else d.get('tipo_material', 'arquivo')) }}
+      <label for="f-cena">Cena do OBS (só para "Cena que já existe no OBS")</label>
+      <select id="f-cena" name="cena">
+        <option value="">—</option>
+        {% for nome in cenas %}<option{{ ' selected' if nome == cena }}>{{ nome }}</option>{% endfor %}
+        {% if cena and cena not in cenas %}<option value="{{ cena }}" selected>{{ cena }} (não está no OBS agora)</option>{% endif %}
+      </select>
+      <div class="form-grid">
+        {{ ui.campo('Frase', 'frase', p.phrase if p else d.get('frase'), maxlength=300) }}
+        {{ ui.campo('Telefone', 'telefone', p.phone if p else d.get('telefone'), maxlength=60) }}
+        {{ ui.campo('Instagram', 'instagram', p.instagram if p else d.get('instagram'), maxlength=120) }}
+        {{ ui.campo('Segundos no ar (imagem, card ou cena)', 'duracao_s', p.duration_s if p else d.get('duracao_s'), 'number', min=2, max=600, step='0.5', placeholder='padrão: %g' % padrao_s) }}
+        {{ ui.campo('Entra a partir de', 'validade_inicio', p.valid_from if p else d.get('validade_inicio'), 'date') }}
+        {{ ui.campo('Sai depois de', 'validade_fim', p.valid_until if p else d.get('validade_fim'), 'date') }}
+      </div>
+      <p class="help">Vídeo fica no ar pela duração dele. Frase, telefone e Instagram aparecem no card.</p>
+      {{ ui.marcar('Ativo (entra no rodízio)', 'ativo', p.active if p else True) }}
+      <label for="f-observacoes">Observações (só para a equipe)</label>
+      <textarea id="f-observacoes" name="observacoes" rows="2">{{ p.notes if p else d.get('observacoes', '') }}</textarea>
+      <button class="primary" type="submit">Salvar</button>
+    </form>
+  </section>
+
+  {% if p %}
+  <section class="card">
+    <h2>Vídeo, imagem e logo</h2>
+    <dl class="kv">
+      <dt>Situação</dt><dd>{{ 'no rodízio' if info.situacao == 'ok' else info.situacao }}</dd>
+      {% if info.arquivo %}<dt>Arquivo</dt><dd class="wrap">{{ info.arquivo }}</dd>{% endif %}
+      <dt>Logo</dt><dd>{% if p.logo_path %}<img class="logo" src="/patrocinadores/{{ p.id }}/logo" alt="Logo de {{ p.name }}">{% else %}<span class="muted">sem logo</span>{% endif %}</dd>
+      <dt>Exibições</dt><dd>{{ info.exibicoes }}{% if info.ultima_exibicao %} <span class="muted">(última {{ info.ultima_exibicao }})</span>{% endif %}</dd>
+    </dl>
+    <form method="post" action="/patrocinadores/{{ p.id }}/upload" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label for="f-material">Vídeo ou imagem para a tela cheia</label><input id="f-material" type="file" name="material" accept="video/*,image/*">
+      <label for="f-logo">Logo para o card</label><input id="f-logo" type="file" name="logo" accept="image/*">
+      <button type="submit">Enviar</button>
+    </form>
+    <div class="actions">
+      {{ ui.acao('/patrocinadores/%d/inserir' % p.id, 'Exibir agora', 'primary', 'Colocar este patrocinador no ar agora, em tela cheia?') }}
+      {{ ui.acao('/patrocinadores/%d/excluir' % p.id, 'Excluir', 'danger', 'Excluir este patrocinador? O histórico de exibições continua guardado.') }}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,26 @@
+{# Botão que faz uma ação: formulário com o código CSRF e os campos escondidos. #}
+{% macro acao(url, texto, classe='', confirma='', campos={}) -%}
+<form method="post" action="{{ url }}" class="inline"{% if confirma %} data-confirm="{{ confirma }}"{% endif %}>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {%- for nome, valor in campos.items() %}<input type="hidden" name="{{ nome }}" value="{{ valor }}">{% endfor %}
+  <button type="submit" class="{{ classe }}">{{ texto }}</button>
+</form>
+{%- endmacro %}
+
+{# Campo com o nome dele em cima. O que vier a mais vira atributo do <input>. #}
+{% macro campo(rotulo, nome, valor='', tipo='text') -%}
+<div><label for="f-{{ nome }}">{{ rotulo }}</label><input id="f-{{ nome }}" type="{{ tipo }}" name="{{ nome }}" value="{{ '%g' % valor if valor is float else (valor if valor is not none else '') }}"{% for k, v in kwargs.items() %} {{ k }}="{{ v }}"{% endfor %}></div>
+{%- endmacro %}
+
+{% macro marcar(rotulo, nome, marcado, valor='1', travado=false) -%}
+<label class="check"><input type="checkbox" name="{{ nome }}" value="{{ valor }}"{{ ' checked' if marcado }}{{ ' disabled' if travado }}> <span>{{ rotulo }}</span></label>
+{%- endmacro %}
+
+{% macro pode(permissoes) %}{% for p in permissoes %}{{ PERMISSOES[p] }}{{ ', ' if not loop.last }}{% endfor %}{% endmacro %}
+
+{# `opcoes` = pares (valor, texto). #}
+{% macro escolher(rotulo, nome, opcoes, atual='') -%}
+<div><label for="f-{{ nome }}">{{ rotulo }}</label><select id="f-{{ nome }}" name="{{ nome }}">
+  {%- for valor, texto in opcoes %}<option value="{{ valor }}"{{ ' selected' if valor|string == atual|string }}>{{ texto }}</option>{% endfor -%}
+</select></div>
+{%- endmacro %}

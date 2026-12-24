@@ -316,6 +316,7 @@ class AutomationEngine:
             "ultima_intervencao_manual": {"quando": self.last_manual_change[0].isoformat(),
                                           "descricao": self.last_manual_change[1]} if self.last_manual_change else None,
             "alertas_papeis": resolver.role_problems(self.obs.state, settings_store.roles()),
+            "alertas_configuracao": settings_store.problems(),
             "patrocinadores_com_defeito": {s.name: s.last_failure for s in sponsors.failing_sponsors()},
             "eventos_recentes": [{"quando": e.at.isoformat(), "texto": e.text, "nivel": e.level}
                                  for e in self.events[:-9:-1]],

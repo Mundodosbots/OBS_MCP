@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Usuários{% endblock %}
+{% block content %}
+<h1>Usuários</h1>
+<section class="card table-wrap">
+  <table>
+    <tr><th>Usuário</th><th>Papel</th><th>Pode fazer</th><th>Último login</th><th></th></tr>
+    {% for u in usuarios %}
+    <tr>
+      <td><b>{{ u.username }}</b>{% if not u.active %} <span class="badge">inativo</span>{% endif %}{% if u.display_name %}<br><span class="muted">{{ u.display_name }}</span>{% endif %}</td>
+      <td>{{ PAPEIS[u.role] }}</td>
+      <td class="muted">{% if u.role == 'operador' %}{{ ui.pode(u.permissions) if u.permissions else 'nada ainda' }}{% elif u.role == 'admin' %}tudo, menos a tela Sistema{% else %}tudo{% endif %}</td>
+      <td class="muted">{{ fmt(u.last_login_at, '%d/%m %H:%M') }}</td>
+      <td class="right">{% if pode_gerenciar(u.role) or u.id == principal.user_id %}<a class="btn small" href="/usuarios/{{ u.id }}">Editar</a>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+
+{% if papeis_criaveis %}
+<section class="card">
+  <h2>Novo usuário</h2>
+  <form method="post" action="/usuarios/novo">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="form-grid">
+      {{ ui.campo('Nome de usuário (para entrar)', 'usuario', required='', minlength=3, maxlength=64, pattern='[A-Za-z0-9._\\-]+', title='Letras sem acento, números, ponto, hífen ou sublinhado, sem espaço', autocomplete='off') }}
+      {{ ui.campo('Nome da pessoa', 'nome', maxlength=120, autocomplete='off') }}
+      {{ ui.campo('Senha inicial (10 letras ou mais)', 'senha', '', 'password', required='', minlength=10, autocomplete='new-password') }}
+      <div><label for="f-papel">Papel</label><select id="f-papel" name="papel">{% for r in papeis_criaveis %}<option value="{{ r }}">{{ PAPEIS[r] }}</option>{% endfor %}</select></div>
+    </div>
+    <fieldset>
+      <legend>O que um operador pode fazer</legend>
+      <div class="checks">{% for p in permitidas %}{{ ui.marcar(PERMISSOES[p], 'permissoes', p == 'ver_estado', p) }}{% endfor %}</div>
+    </fieldset>
+    <p class="help">Só vale para o papel Operador. Admin pode tudo, menos a tela Sistema. Superadmin pode tudo.</p>
+    <button class="primary" type="submit">Criar usuário</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

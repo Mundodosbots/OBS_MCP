@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 import shutil
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from argon2 import PasswordHasher
+from bs4 import BeautifulSoup
 from PIL import Image
 
 from app.auth import passwords
@@ -99,14 +101,42 @@ async def obs(sim_env):
     await service.stop()
 
 
+def no_internet() -> httpx.MockTransport:
+    return httpx.MockTransport(lambda _request: httpx.Response(503))
+
+
+@pytest.fixture
+def app_client(sim_env, env):
+    """O sistema inteiro pela web (painel, MCP e OAuth), com o OBS de mentira conectado e nada configurado ainda."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.ratelimit import reset_all
+    from app.services import get_services
+
+    reset_all()
+    with TestClient(create_app(news_transport=no_internet())) as client:
+        client.services = get_services()
+        client.sim = sim_env.sim
+        client.portal.call(client.services.obs.start)
+        client.portal.call(eventually, lambda: client.services.obs.state.connected)
+        yield client
+
+
+@pytest.fixture
+def panel(app_client):
+    """O mesmo, já com o superadmin 'diretora' dentro do painel."""
+    make_user("diretora", "superadmin")
+    assert login(app_client, "diretora").status_code == 303
+    return app_client
+
+
 @pytest.fixture
 async def services(sim_env, env, monkeypatch):
     """O sistema inteiro (menos o painel) ligado ao OBS de mentira, com câmeras escolhidas, cenas prontas e sem internet."""
-    from app import settings_store
     from app.news import collector
     from app.obs import scenes
     from app.services import Services
-    from app.settings_store import CameraRole, ObsRef, RolesConfig
 
     async def photo(_url: str, dest: Path) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -114,17 +144,24 @@ async def services(sim_env, env, monkeypatch):
         return dest
 
     monkeypatch.setattr(collector, "download_to_jpeg", photo)
-    settings_store.save(settings_store.KEY_ROLES, RolesConfig(
-        cameras=[CameraRole(nome="CAM FRENTE"), CameraRole(nome="CAM LADO")], camera_padrao=ObsRef(nome="CAM FRENTE")))
+    choose_cameras()
     quick = {"tipo": "fade", "duracao_ms": 60}
     configure(noticia_ativa=False, patrocinador_ativo=False, transicao_entrada=quick, transicao_saida=quick)
-    running = Services(env, news_transport=httpx.MockTransport(lambda _request: httpx.Response(503)))
+    running = Services(env, news_transport=no_internet())
     await running.start()
     await eventually(lambda: running.obs.state.connected)
     await scenes.prepare(running.obs)
     await running.obs.refresh()
     yield running
     await running.stop()
+
+
+def choose_cameras() -> None:
+    from app import settings_store
+    from app.settings_store import CameraRole, ObsRef, RolesConfig
+
+    settings_store.save(settings_store.KEY_ROLES, RolesConfig(
+        cameras=[CameraRole(nome="CAM FRENTE"), CameraRole(nome="CAM LADO")], camera_padrao=ObsRef(nome="CAM FRENTE")))
 
 
 def configure(**changes: Any) -> None:
@@ -158,3 +195,38 @@ def make_user(username: str, role: str, permissions: list[str] | None = None, pa
     with db_session() as session:
         return users.create_user(session, actor=None, username=username, password=password, role=role,
                                  permissions=permissions).id
+
+
+def make_token(user_id: int, name: str = "teste", permissions: list[str] | None = None) -> str:
+    from app.auth import tokens
+    from app.db.models import User
+    from app.db.session import db_session
+
+    with db_session() as session:
+        raw, _token = tokens.create_personal_token(session, user=session.get(User, user_id), name=name,
+                                                   permissions=permissions)
+        return raw
+
+
+def csrf_from(html: str) -> str:
+    match = re.search(r'name="csrf" value="([^"]+)"', html)
+    assert match, "campo csrf não encontrado na página"
+    return match.group(1)
+
+
+def login(client, username: str, password: str = SENHA_TESTE) -> httpx.Response:
+    page = client.get("/login")
+    return client.post("/login", data={"usuario": username, "senha": password, "csrf": csrf_from(page.text), "next": "/"},
+                       follow_redirects=False)
+
+
+def act(client, url: str, data: dict[str, Any] | None = None, files: Any = None) -> str:
+    """Envia um formulário do painel como o navegador faria. Devolve o aviso que apareceu na página seguinte: 'ok: ...' ou
+    'erro: ...'."""
+    csrf = csrf_from(client.get("/conta").text)
+    response = client.post(url, data={"csrf": csrf, **(data or {})}, files=files)
+    assert response.status_code == 200, response.text[:800]
+    page = BeautifulSoup(response.text, "html.parser")
+    notice = page.select_one(".flash[role]")
+    assert notice, response.text[:800]
+    return f"{'ok' if 'ok' in notice['class'] else 'erro'}: {notice.get_text(strip=True)}"

@@ -14,7 +14,11 @@ from sqlalchemy import select
 
 from app import settings_store
 from app.arts.service import ArtError
+from app.auth.passwords import WeakPassword
+from app.auth.tokens import TokenError
+from app.auth.users import UserError
 from app.automation.engine import PreconditionFailed
+from app.backup import BackupError
 from app.db.models import DisplayLog, NewsItem, Sponsor
 from app.db.session import db_session
 from app.news.collector import ordered_candidates, shown_today
@@ -33,7 +37,8 @@ class OpError(Exception):
 
 
 # Erros que já trazem o texto certo: o painel e o MCP só repassam.
-FRIENDLY_ERRORS = (OpError, ObsError, PreconditionFailed, SponsorError, ArtError, ImageError)
+FRIENDLY_ERRORS = (OpError, ObsError, PreconditionFailed, SponsorError, ArtError, ImageError, BackupError, UserError,
+                   WeakPassword, TokenError)
 
 
 # ------------------------------------------------------------------ notícias

@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Sistema{% endblock %}
+{% block content %}
+<h1>Sistema</h1>
+{% if ignorados %}<div class="flash warn">Há configuração guardada com valor inválido, e nela vale o padrão. Salve a tela correspondente de novo para corrigir: {{ ignorados|join('; ') }}.</div>{% endif %}
+<div class="grid two">
+  <section class="card">
+    <h2>Conexão com o OBS</h2>
+    {% if obs.connected %}<p><span class="badge ok">conectado</span> OBS {{ obs_versao }}</p>{% else %}<div class="flash erro">{{ obs.error }}</div>{% endif %}
+    <form method="post" action="/sistema/obs">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="form-grid">
+        {{ ui.campo('Porta', 'obs_port', sys.obs_port, 'number', min=1, max=65535, placeholder=env.obs_port) }}
+        {{ ui.campo('Senha', 'obs_password', '', 'password', autocomplete='new-password', placeholder='•••••• (guardada)' if conn.password else 'sem senha') }}
+        {{ ui.campo('Endereço', 'obs_host', sys.obs_host, placeholder=env.obs_host ~ ' (este PC)') }}
+      </div>
+      {% if sys.obs_password %}{{ ui.marcar('Apagar a senha guardada', 'limpar_senha', False) }}{% endif %}
+      <p class="help">No OBS: menu Ferramentas → Configurações do servidor WebSocket. Marque "Ativar servidor WebSocket" e use "Mostrar informações de conexão" para ver a porta e a senha. Senha em branco aqui = continua a que já está guardada.</p>
+      {% if not neste_pc %}<div class="flash warn">O OBS precisa estar no mesmo PC que o OBS Agente: a notícia, o card e o GC são arquivos que ele abre do disco.</div>{% endif %}
+      <button class="primary" type="submit">Salvar e conectar</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Endereço público</h2>
+    <p>Para usar de fora da rádio e para ligar o Claude, este painel precisa de um endereço <b>https</b> feito por um túnel ou proxy que aponte para a porta {{ env.port }} deste PC.</p>
+    <form method="post" action="/sistema/endereco">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {{ ui.campo('Endereço', 'public_url', sys.public_url, 'url', placeholder=env.public_url or 'https://obs.seudominio.com.br') }}
+      <button type="submit">Salvar</button>
+    </form>
+    <dl class="kv">
+      <dt>Em uso</dt><dd class="mono wrap">{{ public_url or 'nenhum' }}</dd>
+      <dt>Endereço do conector (MCP)</dt><dd class="mono wrap">{{ mcp_url }}</dd>
+    </dl>
+  </section>
+</div>
+
+<section class="card">
+  <h2>Cópia de segurança</h2>
+  <p>Sai sozinha todo dia, de madrugada: usuários, patrocinadores, configurações, histórico de exibições, artes e vídeos. Se o PC estiver desligado na hora, sai quando ele ligar.</p>
+  <div data-refresh="/sistema/copia" data-interval="3000">{% include "_copia.html" %}</div>
+  {{ ui.acao('/sistema/copia', 'Fazer cópia agora') }}
+  {% if not segunda %}
+  <div class="flash warn">Por enquanto a cópia fica <b>só no mesmo disco</b> do sistema: se ele queimar, vai tudo junto. Escolha abaixo uma pasta em outro disco.</div>
+  {% endif %}
+  <form method="post" action="/sistema/copia/pasta">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {{ ui.campo('Segunda pasta, em outro disco', 'copia_segunda_pasta', segunda, placeholder='E:\\Copia') }}
+    <p class="help">Um HD externo ou pendrive que fique sempre ligado neste PC, ou uma pasta sincronizada com a nuvem. Em branco = sem segunda cópia. Para trazer uma cópia de volta, siga o arquivo LEIA-ME.txt que fica dentro da pasta.</p>
+    <button type="submit">Salvar pasta</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Programas ligados pelo login</h2>
+  <p class="muted">O Claude e outros programas que se registraram para pedir acesso. Remover um deles corta o acesso de todos os usuários dele.</p>
+  <div class="table-wrap">
+  <table>
+    {% for c in clientes %}
+    <tr>
+      <td><b>{{ c.client_name or 'sem nome' }}</b><br><span class="mono muted wrap">{{ c.redirect_uris|join(' ') }}</span></td>
+      <td class="muted">desde {{ fmt(c.created_at, '%d/%m/%Y') }}{% if c.last_used_at %}<br>último uso {{ fmt(c.last_used_at, '%d/%m %H:%M') }}{% endif %}</td>
+      <td class="right">{{ ui.acao('/sistema/oauth/%s/remover' % c.client_id, 'Remover', 'small danger', 'Remover este programa e cortar todos os acessos dele?') }}</td>
+    </tr>
+    {% else %}
+    <tr><td class="muted">Nenhum.</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Sobre</h2>
+  <dl class="kv">
+    <dt>Versão</dt><dd>{{ versao }}</dd>
+    <dt>Ligado desde</dt><dd>{{ fmt(iniciado) }}</dd>
+    <dt>Fuso horário</dt><dd>{{ tz }}</dd>
+    <dt>Última busca de notícias</dt><dd>{{ fmt(coleta.last_success_at) }}</dd>
+    <dt>Dados</dt><dd class="mono wrap">{{ env.data_dir }}</dd>
+    <dt>Mídias</dt><dd class="mono wrap">{{ env.media_dir }}</dd>
+  </dl>
+</section>
+{% endblock %}

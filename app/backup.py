@@ -381,7 +381,7 @@ class BackupService:
 
 
 README_TEXT = """\
-CÓPIA DE SEGURANÇA DO OBS CONTROLLER (Rádio 93 FM / Hits Prime)
+CÓPIA DE SEGURANÇA DO OBS AGENTE (Rádio 93 FM / Hits Prime)
 
   banco   uma cópia do banco de dados por dia: usuários, patrocinadores, configurações e o histórico de exibições
   midia   artes, vídeos e logos dos patrocinadores

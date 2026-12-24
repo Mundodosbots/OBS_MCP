@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Controle{% endblock %}
+{% set NOMES_PAPEL = {'camera': 'câmera', 'noticia': 'notícia', 'patrocinio': 'patrocinador', 'card': 'card', 'gc': 'GC'} %}
+{% block content %}
+<h1>Controle do OBS</h1>
+{% if obs_erro %}
+<div class="flash erro">{{ obs_erro }}</div>
+{% else %}
+<p class="help">Trocar de cena por aqui não pausa o modo automático. Trocar direto no OBS pausa.</p>
+
+{% if principal.has('cortar_cameras') %}
+<section class="card">
+  <h2>Câmeras</h2>
+  <div class="cam-buttons">
+    {% for cena in cameras %}
+    {{ ui.acao('/controle/cortar', cena.name, 'on-air' if cena == state.program else '', campos={'cena': cena.uuid}) }}
+    {% else %}
+    <p class="muted">Nenhuma câmera escolhida ainda. Marque quais cenas são câmeras em Automação.</p>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<div class="grid two">
+  {% if principal.has('transmissao') or principal.has('gravacao') %}
+  <section class="card">
+    <h2>Transmissão e gravação</h2>
+    <dl class="kv">
+      <dt>Transmissão</dt>
+      <dd>{% if state.stream.active %}<span class="badge live">NO AR {{ transmissao.tempo_no_ar }}</span> {% endif %}<span class="level-{{ transmissao.nivel }}">{{ transmissao.situacao }}</span></dd>
+      <dt>Gravação</dt>
+      <dd>{% if state.record.active %}<span class="badge live">GRAVANDO {{ clock(state.record.seconds) }}</span>{% else %}<span class="muted">parada</span>{% endif %}</dd>
+    </dl>
+    <div class="actions">
+      {% if principal.has('transmissao') %}
+      {% if state.stream.active %}
+      {{ ui.acao('/controle/transmissao', 'Parar transmissão', 'danger', 'PARAR a transmissão ao vivo?', {'acao': 'parar'}) }}
+      {% else %}
+      {{ ui.acao('/controle/transmissao', 'Iniciar transmissão', 'success', 'Colocar a transmissão no ar agora?', {'acao': 'iniciar'}) }}
+      {% endif %}
+      {% endif %}
+      {% if principal.has('gravacao') %}
+      {% if state.record.active %}
+      {{ ui.acao('/controle/gravacao', 'Parar gravação', 'danger', 'Parar a gravação?', {'acao': 'parar'}) }}
+      {% else %}
+      {{ ui.acao('/controle/gravacao', 'Iniciar gravação', '', 'Começar a gravar?', {'acao': 'iniciar'}) }}
+      {% endif %}
+      {% endif %}
+    </div>
+    {% if transmissao.ultimas_ocorrencias %}
+    <h3>O que aconteceu com a transmissão</h3>
+    <ul class="events">{% for texto in transmissao.ultimas_ocorrencias %}<li>{{ texto }}</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if principal.has('cenas_fontes') %}
+  <section class="card">
+    <h2>Fontes da cena no ar</h2>
+    <table>
+      {% for item in itens %}
+      <tr>
+        <td class="wrap">{{ item.name }}{% if item.off_screen %} <span class="muted">(só o som)</span>{% endif %}</td>
+        <td class="right">{{ ui.acao('/controle/fonte', 'Esconder' if item.enabled else 'Mostrar', 'small', campos={'cena': state.program.uuid, 'fonte': item.uuid, 'mostrar': '0' if item.enabled else '1'}) }}</td>
+      </tr>
+      {% else %}
+      <tr><td class="muted">Nenhuma cena no ar.</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+  {% endif %}
+</div>
+
+{% if principal.has('cortar_cameras') %}
+<section class="card">
+  <h2>Cenas</h2>
+  <div class="table-wrap">
+  <table>
+    {% for cena in state.scenes %}
+    <tr class="{{ 'on-air' if cena == state.program else ('on-preview' if cena == state.preview else '') }}">
+      <td class="wrap">{{ cena.name }}{% if papeis[cena.uuid] %} <span class="badge">{{ NOMES_PAPEL[papeis[cena.uuid]] }}</span>{% endif %}</td>
+      <td class="actions right">
+        {{ ui.acao('/controle/cortar', 'Corte', 'small', campos={'cena': cena.uuid}) }}
+        {{ ui.acao('/controle/cortar', 'Esmaecer', 'small', campos={'cena': cena.uuid, 'transicao': 'fade'}) }}
+        {% if state.studio_mode %}{{ ui.acao('/controle/preview', 'Preview', 'small', campos={'cena': cena.uuid}) }}{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endif %}
+
+{% if principal.has('audio') %}
+<section class="card">
+  <div class="title-row"><h2>Som</h2>{% if principal.has('ver_estado') %}{{ ui.acao('/controle/medir-som', 'Medir o som no ar') }}{% endif %}</div>
+  <div class="table-wrap">
+  <table>
+    {% for s in sons %}
+    <tr>
+      <td class="wrap">{{ s.nome }}{% if s.som_global %} <span class="muted">(toca em todas as cenas)</span>{% endif %}</td>
+      <td>
+        <form method="post" action="/controle/audio" class="volume">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="fonte" value="{{ s.nome }}">
+          <input type="number" name="volume" min="-100" max="0" step="0.1" value="{{ s.volume_db }}" aria-label="Volume de {{ s.nome }} em dB"> dB
+          <button class="small" type="submit">Aplicar</button>
+        </form>
+      </td>
+      <td class="right">{{ ui.acao('/controle/audio', 'Ligar o som' if s.mudo else 'Desligar o som', 'small warn' if s.mudo else 'small', campos={'fonte': s.nome, 'ligado': '1' if s.mudo else '0'}) }}</td>
+    </tr>
+    {% else %}
+    <tr><td class="muted">O OBS não tem nenhuma fonte de som.</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+  <p class="help">0 dB é o volume cheio. Cada 6 dB para baixo deixa o som pela metade.</p>
+</section>
+{% endif %}
+{% endif %}
+{% endblock %}

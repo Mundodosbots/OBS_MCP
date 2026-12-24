@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Auditoria{% endblock %}
+{% set ORIGENS = {'painel': 'painel', 'mcp': 'Claude ou outro programa', 'automacao': 'modo automático', 'obs': 'OBS', 'link': 'link de envio', 'sistema': 'sistema'} %}
+{% block content %}
+<h1>Quem fez o quê</h1>
+<form method="get" action="/auditoria" class="card">
+  <div class="form-grid">
+    {{ ui.escolher('Origem', 'origem', [('', 'Todas')] + ORIGENS.items()|list, filtros.origem) }}
+    {{ ui.campo('Usuário', 'usuario', filtros.usuario) }}
+    {{ ui.campo('Ação contém', 'acao', filtros.acao) }}
+    {{ ui.escolher('Resultado', 'resultado', [('', 'Todos'), ('ok', 'ok'), ('erro', 'erro'), ('negado', 'negado'), ('pendente', 'esperando o sim')], filtros.resultado) }}
+  </div>
+  <button type="submit">Filtrar</button>
+</form>
+<section class="card table-wrap">
+  <table>
+    <tr><th>Quando</th><th>Quem</th><th>Ação</th><th>Resultado</th><th>Detalhe</th></tr>
+    {% for a in rows %}
+    <tr>
+      <td class="mono">{{ fmt(a.created_at, '%d/%m %H:%M:%S') }}</td>
+      <td>{{ a.username or '—' }}<br><span class="muted">{{ [ORIGENS.get(a.source, a.source), a.credential, a.ip]|select|join(' · ') }}</span></td>
+      <td><b>{{ a.action }}</b>{% if a.args %}<br><span class="mono muted wrap">{{ a.args|tojson }}</span>{% endif %}</td>
+      <td><span class="badge {{ {'ok': 'ok', 'pendente': 'warn'}.get(a.result, 'danger') }}">{{ a.result }}</span></td>
+      <td class="muted wrap">{{ a.detail }}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">Nada encontrado.</td></tr>
+    {% endfor %}
+  </table>
+</section>
+<div class="actions">
+  {% if pagina > 1 %}<a class="btn" href="/auditoria?{{ dict(filtros, pagina=pagina - 1)|urlencode }}">← Mais recentes</a>{% endif %}
+  {% if tem_mais %}<a class="btn" href="/auditoria?{{ dict(filtros, pagina=pagina + 1)|urlencode }}">Mais antigos →</a>{% endif %}
+</div>
+{% endblock %}
