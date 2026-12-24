@@ -1,5 +1,6 @@
-"""Gera dist/obs-controller.mcpb, o arquivo que instala tudo no Claude com dois cliques.
+"""Gera extensao/dist/obs-controller.mcpb, o arquivo que instala a extensão no Claude com dois cliques.
 
+    cd extensao
     uv run python scripts/empacotar.py
 """
 
@@ -7,7 +8,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ["manifest.json", "pyproject.toml", "uv.lock", ".python-version", "obs_controller/*.py", "layouts/*"]
+LAYOUTS = ROOT.parent / "layouts"
+FILES = ["manifest.json", "pyproject.toml", "uv.lock", ".python-version", "obs_controller/*.py"]
+ARTS = ["arte.js", "noticia.html", "patrocinio_card.html"]
 
 
 def build(target: Path = ROOT / "dist" / "obs-controller.mcpb") -> Path:
@@ -16,6 +19,8 @@ def build(target: Path = ROOT / "dist" / "obs-controller.mcpb") -> Path:
         for pattern in FILES:
             for path in sorted(ROOT.glob(pattern)):
                 bundle.write(path, path.relative_to(ROOT).as_posix())
+        for name in ARTS:
+            bundle.write(LAYOUTS / name, f"layouts/{name}")
     return target
 
 

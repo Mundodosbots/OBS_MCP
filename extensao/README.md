@@ -11,7 +11,7 @@ Este projeto é o MCP, a peça que liga essa tomada ao Claude. A base é o [obs-
 Precisa de: OBS 28 ou mais novo, o aplicativo **Claude para Windows** atualizado (claude.ai/download) e internet na
 primeira vez. O Claude baixa o Python e o resto sozinho.
 
-1. Leve o arquivo `dist/obs-controller.mcpb` para o PC do OBS (no AnyDesk, copiar aqui e colar lá funciona).
+1. Leve o arquivo `dist/obs-controller.mcpb` para o PC do OBS (um pendrive serve).
 2. **No OBS:** menu **Ferramentas → Configurações do servidor WebSocket**. Marque **Ativar servidor WebSocket**, deixe
    **Ativar autenticação** marcado e a porta em 4455. Clique em **Aplicar**.
 3. **No Claude:** abra **Configurações → Aplicativo de desktop → Gerenciar** (ao lado de Extensões) **→ Configurações
@@ -37,7 +37,7 @@ consegue ler a chave da transmissão. Também não abra a porta 4455 no roteador
 
 - "Crie a cena CAM FRENTE com a webcam" · "Corte para a CAM LADO" · "Esmaeça em meio segundo"
 - "Monte a notícia *título* com esta foto e a câmera da frente na janelinha, e me mostre antes de pôr no ar"
-- "Monte o card do Mercado São João com telefone e Instagram"
+- "Monte o card do Mercado Exemplo com telefone e Instagram"
 - "Ponha o vídeo do patrocinador sem som" · "Esconda o GC" · "Abaixe o microfone 3 dB"
 - "A transmissão está perdendo quadros?" · "Comece a gravar"
 

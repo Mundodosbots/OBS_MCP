@@ -15,7 +15,9 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
-PACKAGED = Path(__file__).resolve().parent.parent / "layouts"
+_HERE = Path(__file__).resolve().parent.parent
+# No pacote .mcpb os layouts vêm ao lado do código; no repositório a fonte única é a pasta layouts/ da raiz.
+PACKAGED = next(folder for folder in (_HERE / "layouts", _HERE.parent / "layouts") if folder.is_dir())
 # O OBS precisa enxergar os arquivos mesmo com o Claude fechado, então eles moram na pasta do usuário.
 FOLDER = Path(os.environ.get("OBS_LAYOUTS_DIR") or Path.home() / "OBS controller" / "layouts")
 IMAGE_FIELDS = {"imagem", "logo"}
@@ -42,8 +44,10 @@ def available() -> dict[str, Layout]:
     found = {}
     for path in sorted(FOLDER.glob("*.html")):
         meta = dict(_META.findall(path.read_text(encoding="utf-8")))
+        if not meta.get("campos"):  # o gc.html é do sistema completo e não se preenche por aqui
+            continue
         window = tuple(int(n) for n in meta["janela"].split(",")) if meta.get("janela") else None
-        found[path.stem] = Layout(path, meta.get("campos", "").split(","), window)
+        found[path.stem] = Layout(path, meta["campos"].split(","), window)
     return found
 
 
