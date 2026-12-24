@@ -278,6 +278,8 @@ async def image_file(media_dir: Path, value: str) -> str:
         except (DownloadError, ImageError) as exc:
             raise ObsError(f"Não consegui baixar a imagem: {exc}") from exc
     path = Path(value)
+    if path.drive.startswith("\\\\"):  # só de olhar, o Windows entregaria a credencial deste PC ao outro computador
+        raise ObsError("A imagem precisa estar neste PC, e não em outro computador da rede.")
     if path.suffix.lower() not in IMAGE_EXT or not path.is_file():
         raise ObsError(f"Não achei essa imagem neste PC: {value}")
     return str(path)

@@ -13,13 +13,14 @@ from sqlalchemy import select
 from app import settings_store
 from app.db.models import NewsItem
 from app.db.session import db_session
+from app.net import USER_AGENT, DownloadError, fetch_public
 from app.news.images import download_to_jpeg
 from app.news.parser import FeedEntry, extract_og_image, fold, normalize_title, parse_feed
 from app.timeutil import now_local, now_utc, to_local
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = "obs-agente/1.0 (+coletor de destaques)"
+MAX_PAGE_BYTES = 5 * 1024 * 1024
 
 
 @dataclass
@@ -194,12 +195,8 @@ async def resolve_image_url(item: NewsItem) -> str:
     if not cfg.buscar_imagem_na_pagina or not item.link:
         return ""
     try:
-        async with httpx.AsyncClient(timeout=15, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as client:
-            response = await client.get(item.link)
-        if response.status_code != 200:
-            return ""
-        url = extract_og_image(response.text, item.link)
-    except httpx.HTTPError:
+        url = extract_og_image(await fetch_public(item.link, max_bytes=MAX_PAGE_BYTES), item.link)
+    except DownloadError:
         return ""
     if url:
         with db_session() as session:

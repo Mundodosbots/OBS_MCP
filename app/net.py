@@ -14,6 +14,8 @@ import socket
 import httpx
 
 MAX_REDIRECTS = 5
+CONNECT_TIMEOUT_S = 8
+USER_AGENT = "obs-agente/1.0"
 
 
 class DownloadError(Exception):
@@ -35,7 +37,7 @@ async def resolve_host(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
-async def _public_address(url: httpx.URL) -> str:
+async def _public_addresses(url: httpx.URL) -> list[str]:
     if url.scheme not in ("http", "https") or not url.host:
         raise DownloadError("O link precisa começar com http:// ou https://.")
     if url.userinfo:
@@ -49,7 +51,20 @@ async def _public_address(url: httpx.URL) -> str:
         raise DownloadError(f"Não encontrei o endereço '{url.host}'.") from exc
     if not addresses or not all(is_public_ip(a) for a in addresses):
         raise DownloadError("Esse link aponta para a rede interna. Só são aceitos links públicos da internet.")
-    return addresses[0]
+    return sorted(addresses, key=lambda a: ":" in a)  # IPv4 antes: em muita internet daqui o IPv6 existe e não funciona
+
+
+async def _open(client: httpx.AsyncClient, url: httpx.URL) -> httpx.Response:
+    """Abre o link num dos IPs conferidos. Se um não atender, tenta o seguinte."""
+    error: Exception | None = None
+    for address in await _public_addresses(url):
+        request = client.build_request("GET", url.copy_with(host=address), headers={"Host": url.netloc.decode("ascii")},
+                                       extensions={"sni_hostname": url.raw_host.decode("ascii")})
+        try:
+            return await client.send(request, stream=True)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            error = exc
+    raise DownloadError("O site não respondeu.") from error
 
 
 async def fetch_public(url: str, *, max_bytes: int, timeout_s: float = 20.0, total_timeout_s: float = 50.0,
@@ -68,16 +83,11 @@ async def _fetch(url: str, max_bytes: int, timeout_s: float, transport: httpx.As
     except httpx.InvalidURL as exc:
         raise DownloadError("Link inválido.") from exc
     # trust_env=False: um proxy do sistema resolveria o nome por conta própria e furaria a conferência do IP.
-    async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False, trust_env=False, transport=transport,
-                                 headers={"User-Agent": "obs-agente/1.0"}) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_s, connect=CONNECT_TIMEOUT_S), follow_redirects=False,
+                                 trust_env=False, transport=transport, headers={"User-Agent": USER_AGENT}) as client:
         for _ in range(MAX_REDIRECTS + 1):
-            address = await _public_address(current)
-            request = client.build_request(
-                "GET", current.copy_with(host=address), headers={"Host": current.netloc.decode("ascii")},
-                extensions={"sni_hostname": current.raw_host.decode("ascii")},
-            )
             try:
-                response = await client.send(request, stream=True)
+                response = await _open(client, current)
                 try:
                     if response.is_redirect:
                         current = current.join(response.headers["location"])

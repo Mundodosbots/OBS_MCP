@@ -134,7 +134,7 @@ def extract_image(markup: str, base_url: str = "") -> str:
     return ""
 
 
-def extract_og_image(page_html: str, base_url: str = "") -> str:
+def extract_og_image(page_html: str | bytes, base_url: str = "") -> str:
     soup = BeautifulSoup(page_html, "html.parser")
     for attrs in ({"property": "og:image"}, {"name": "twitter:image"}, {"property": "og:image:url"}):
         tag = soup.find("meta", attrs=attrs)
