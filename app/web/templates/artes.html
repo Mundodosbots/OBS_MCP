@@ -57,5 +57,9 @@
   <p class="muted">Nenhuma arte ainda. Envie um arquivo ou peça uma ao Claude.</p>
   {% endfor %}
 </div>
+<div class="actions">
+  {% if pagina > 1 %}<a class="btn" href="/artes?pagina={{ pagina - 1 }}">← Mais recentes</a>{% endif %}
+  {% if tem_mais %}<a class="btn" href="/artes?pagina={{ pagina + 1 }}">Mais antigas →</a>{% endif %}
+</div>
 {% if artes and not patrocinadores %}<p class="muted">Para usar uma arte, <a href="/patrocinadores/novo">cadastre um patrocinador</a>.</p>{% endif %}
 {% endblock %}

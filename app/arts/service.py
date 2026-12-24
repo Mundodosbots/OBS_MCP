@@ -148,9 +148,10 @@ async def add_from_url(url: str, name: str, *, principal: Principal) -> Art:
 
 
 # -------------------------------------------------------------------- consulta
-def list_arts(limit: int = 60) -> list[Art]:
+def list_arts(limit: int | None = None, offset: int = 0) -> list[Art]:
+    """Das mais novas para as mais antigas."""
     with db_session() as session:
-        return list(session.scalars(select(Art).order_by(Art.id.desc()).limit(limit)))
+        return list(session.scalars(select(Art).order_by(Art.id.desc()).offset(offset).limit(limit)))
 
 
 def get_art(art_id: int) -> Art:

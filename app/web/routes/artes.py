@@ -33,6 +33,7 @@ router = APIRouter()
 
 ALLOWED = require(arts.PERMISSION)
 NO_REFERRER = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+ARTS_PAGE = 60  # quantas aparecem por página
 _link_limiter = RateLimiter(60, 60)
 
 
@@ -67,8 +68,10 @@ async def _save_all(files: list[UploadFile], principal: Principal, source: str,
 
 # -------------------------------------------------------------------- painel
 def _page(request: Request, **extra: object) -> Response:
-    return render(request, "artes.html", artes=arts.list_arts(), origens=arts.ORIGINS,
-                  patrocinadores=sponsors.list_sponsors(), **extra)
+    page = number(request.query_params.get("pagina")) or 1
+    found = arts.list_arts(ARTS_PAGE + 1, offset=(page - 1) * ARTS_PAGE)
+    return render(request, "artes.html", artes=found[:ARTS_PAGE], tem_mais=len(found) > ARTS_PAGE, pagina=page,
+                  origens=arts.ORIGINS, patrocinadores=sponsors.list_sponsors(), **extra)
 
 
 @router.get("/artes")

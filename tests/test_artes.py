@@ -18,12 +18,13 @@ from app import control, net
 from app.arts import render
 from app.arts import service as arts
 from app.auth.permissions import SYSTEM_PRINCIPAL
-from app.db.models import AuditLog, UploadLink, User
+from app.db.models import Art, AuditLog, UploadLink, User
 from app.db.session import db_session
 from app.obs.client import ObsError
 from app.sponsors import service as sponsors
 from app.timeutil import now_utc
 from app.web.deps import EXPIRED
+from app.web.routes import artes
 from tests.conftest import Gate, act, configure, csrf_from, eventually, make_token, make_user, prepare_obs
 from tests.test_mcp import PENDING, call, text_of
 
@@ -344,3 +345,12 @@ def test_tela_de_artes(panel):
     assert act(panel, "/artes/1/excluir").startswith("ok")
     assert arts.list_arts() == [] and not stored.exists()
     assert Path(sponsors.get_sponsor(sponsor.id).logo_path).is_file()
+
+
+def test_artes_antigas_ficam_na_pagina_seguinte(panel, monkeypatch):
+    monkeypatch.setattr(artes, "ARTS_PAGE", 2)
+    with db_session() as session:
+        session.add_all(Art(name=f"Arte {n}", kind="imagem", origin="enviada", file_path="") for n in range(1, 4))
+    newest, oldest = panel.get("/artes").text, panel.get("/artes?pagina=2").text
+    assert "Arte 3" in newest and "Arte 1" not in newest and 'href="/artes?pagina=2"' in newest
+    assert "Arte 1" in oldest and "Arte 2" not in oldest and 'href="/artes?pagina=1"' in oldest and "pagina=3" not in oldest
