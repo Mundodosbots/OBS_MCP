@@ -1,0 +1,560 @@
+"""Motor da automação: decide quando entram a notícia e o patrocinador. Roda sozinho, neste PC (sem IA no caminho).
+
+Estados: DESLIGADO → LIGADO → (EXECUTANDO_INSERCAO) → LIGADO
+         LIGADO → PAUSADO_MANUAL (alguém trocou a cena no OBS) → volta a LIGADO sozinho depois de
+                  `retomar_pausa_manual_min` sem mexida (0 = só quando alguém religar)
+         ERRO: uma inserção terminou mal e ainda não deu para voltar para a câmera; continua tentando
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Coroutine
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from app import settings_store
+from app.audit import log as audit
+from app.auth.permissions import SYSTEM_PRINCIPAL, Principal
+from app.automation import content, scheduler
+from app.automation.airing import Airing, Step
+from app.automation.content import MaterialError
+from app.db.models import DisplayLog, Sponsor
+from app.db.session import db_session
+from app.news import collector as news
+from app.news.collector import PreparedNews
+from app.obs import resolver
+from app.obs.client import ObsError, ObsOffline
+from app.obs.manual_detector import ManualChange
+from app.obs.service import ObsService
+from app.obs.state import ObsState, Scene
+from app.obs.switcher import DRY_CUT, OperatorTookOver
+from app.sponsors import service as sponsors
+from app.timeutil import now_local, now_utc
+
+log = logging.getLogger(__name__)
+
+NEWS_FRESH_S = 600  # notícia preparada há mais tempo que isso é escolhida de novo
+RECOVERY_EVERY_S = 10.0
+STOP_TIMEOUT_S = 8.0
+CLEANUP_EVERY_S = 3600.0
+KIND_LABELS = {"noticia": "Notícia", "patrocinador": "Patrocinador"}
+RESULT_TEXTS = {"pulado": "não entrou", "falhou": "a exibição falhou", "interrompido": "a exibição foi interrompida"}
+
+
+class Mode(StrEnum):
+    DESLIGADO = "DESLIGADO"
+    LIGADO = "LIGADO"
+    PAUSADO_MANUAL = "PAUSADO_MANUAL"
+
+
+MODE_LABELS = {
+    "DESLIGADO": "Desligado",
+    "LIGADO": "Ligado",
+    "EXECUTANDO_INSERCAO": "Ligado: inserção no ar",
+    "PAUSADO_MANUAL": "Pausado: alguém trocou a cena no OBS",
+    "ERRO": "Erro: tentando voltar para a câmera",
+}
+
+
+class PreconditionFailed(Exception):
+    """Agora não dá para exibir. O texto diz por quê."""
+
+
+@dataclass
+class Insertion:
+    """A inserção que está sendo preparada ou exibida."""
+
+    kind: str
+    trigger: str  # automatico | manual
+    block: datetime | None = None
+    title: str = ""
+    news_id: int | None = None
+    sponsor: Sponsor | None = None
+    started_at: datetime = field(default_factory=now_utc)
+
+
+@dataclass
+class Slot:
+    """Um horário do bloco: uma notícia ou um patrocinador."""
+
+    status: str = "pendente"  # pendente | executando | concluido
+    last_attempt: datetime | None = None
+    reason: str = ""
+    prepared: PreparedNews | None = None
+    preparing: bool = False
+
+
+@dataclass(frozen=True)
+class Event:
+    at: datetime
+    text: str
+    level: str  # info | alerta
+
+
+class AutomationEngine:
+    def __init__(self, obs: ObsService, airing: Airing, *, media_dir: Path) -> None:
+        self.obs, self.airing, self.media_dir = obs, airing, media_dir
+        self.mode = Mode.DESLIGADO
+        self.last_error = ""
+        self.stuck = ""  # por que ainda não deu para desfazer a última inserção
+        self.last_manual_change: tuple[datetime, str] | None = None
+        self.last_manual_at: datetime | None = None  # relógio do motor (self.now), para a volta sozinha
+        self.paused_at: datetime | None = None
+        self.pauses: list[tuple[datetime, datetime]] = []  # pausas já encerradas (início, fim)
+        self.activated_at: datetime | None = None
+        self.last_insertion_end: datetime | None = None
+        self.current: Insertion | None = None
+        self.events: list[Event] = []
+        self.slots: dict[tuple[datetime, str], Slot] = {}
+        self.now = now_local  # substituível nos testes
+        self._abort_reason = ""
+        self._abort_to: Scene | None = None
+        self._insertion: asyncio.Task | None = None
+        self._loop_task: asyncio.Task | None = None
+        self._tasks: set[asyncio.Task] = set()
+        self._retry_at = 0.0
+        self._cleaned_at = float("-inf")
+        obs.add_manual_listener(self._on_manual_change)
+        obs.add_state_listener(self._on_state)
+
+    # ---------------------------------------------------------------- ciclo
+    async def start(self) -> None:
+        saved = settings_store.get_raw(settings_store.KEY_ENGINE_STATE, {})
+        self.airing.load()
+        if settings_store.automation().retomar_apos_reinicio and saved.get("mode") == Mode.LIGADO:
+            self.mode, self.activated_at = Mode.LIGADO, self.now()
+            self._event("Modo automático religado depois que o serviço reiniciou")
+        self._persist()
+        self._loop_task = self._spawn(self._loop(), "automacao")
+
+    async def stop(self) -> None:
+        """Encerra. Se houver uma inserção no ar, volta para a câmera antes (com prazo)."""
+        if self._loop_task is not None:
+            self._loop_task.cancel()
+        await self._abort_and_wait("o serviço foi encerrado")
+        for task in self._tasks:
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+
+    def _spawn(self, coro: Coroutine[Any, Any, None], name: str) -> asyncio.Task:
+        """Tarefa de fundo com a referência guardada (senão o Python pode descartá-la) e os erros no log."""
+        task = asyncio.create_task(coro, name=name)
+        self._tasks.add(task)
+        task.add_done_callback(self._finished)
+        return task
+
+    def _finished(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            log.error("A tarefa '%s' parou com erro", task.get_name(), exc_info=error)
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except Exception:  # noqa: BLE001 - o agendador não pode parar
+                log.exception("Erro no agendador da automação")
+            await asyncio.sleep(1)
+
+    def _persist(self) -> None:
+        settings_store.set_raw(settings_store.KEY_ENGINE_STATE, {"mode": str(self.mode)})
+
+    def _event(self, text: str, level: str = "info") -> None:
+        self.events = [*self.events[-49:], Event(now_utc(), text, level)]
+        log.log(logging.INFO if level == "info" else logging.WARNING, "Automação: %s", text)
+
+    @property
+    def busy(self) -> bool:
+        return self._insertion is not None and not self._insertion.done()
+
+    # ----------------------------------------------------------------- modo
+    def _set_mode(self, mode: Mode, reason: str = "", *, resumed: bool = False) -> None:
+        if mode == self.mode:
+            return
+        self.mode = mode
+        if mode == Mode.PAUSADO_MANUAL:
+            self.paused_at = self.now()
+        elif mode == Mode.LIGADO and not resumed:
+            self.activated_at = self.now()
+            self.slots.clear()
+        self._persist()
+        self._event(f"Modo: {MODE_LABELS[mode]}" + (f" ({reason})" if reason else ""),
+                    "alerta" if mode == Mode.PAUSADO_MANUAL else "info")
+
+    def turn_on(self, principal: Principal) -> str:
+        self._set_mode(Mode.LIGADO)
+        audit.record(source="automacao", action="ligar_modo_automatico", result="ok", principal=principal)
+        upcoming = self.next_events(1)
+        return "Modo automático LIGADO." + (f" Próximo evento: {upcoming[0]}." if upcoming else "")
+
+    def turn_off(self, principal: Principal, reason: str = "") -> str:
+        self._set_mode(Mode.DESLIGADO, reason)
+        audit.record(source="automacao", action="desligar_modo_automatico", result="ok", principal=principal, detail=reason)
+        running = f" A inserção em andamento ({self.current.title}) termina normalmente." if self.current else ""
+        return "Modo automático DESLIGADO." + running
+
+    def _pause(self, reason: str) -> None:
+        if self.mode == Mode.LIGADO:
+            self._set_mode(Mode.PAUSADO_MANUAL, reason)
+            audit.record(source="automacao", action="pausa_intervencao_manual", result="ok", principal=SYSTEM_PRINCIPAL,
+                         detail=reason)
+
+    def resume_at(self) -> datetime | None:
+        """Hora em que a pausa termina sozinha. None: não está pausado, ou só volta quando alguém religar."""
+        minutes = settings_store.automation().retomar_pausa_manual_min
+        if self.mode != Mode.PAUSADO_MANUAL or not minutes or self.paused_at is None:
+            return None
+        return max(t for t in (self.paused_at, self.last_manual_at) if t) + timedelta(minutes=minutes)
+
+    def _resume_if_quiet(self) -> None:
+        at = self.resume_at()
+        if at is None or self.now() < at or self.busy:
+            return
+        assert self.paused_at is not None
+        self.pauses = [*self.pauses[-4:], (self.paused_at, self.now())]
+        minutes = settings_store.automation().retomar_pausa_manual_min
+        # os horários já cumpridos continuam cumpridos; o que venceu na pausa e ainda está no prazo entra agora
+        self._set_mode(Mode.LIGADO, f"{minutes} min sem ninguém trocar a cena", resumed=True)
+        audit.record(source="automacao", action="retomada_automatica", result="ok", principal=SYSTEM_PRINCIPAL,
+                     detail=f"{minutes} min sem mexida manual")
+
+    def _paused_during(self, when: datetime) -> bool:
+        return any(start <= when < end for start, end in self.pauses)
+
+    # ---------------------------------------------------- mudanças no OBS
+    def _on_manual_change(self, change: ManualChange) -> None:
+        self.last_manual_change, self.last_manual_at = (now_utc(), change.description), self.now()
+        self._pause(change.description)
+        self._abort(f"intervenção manual ({change.description})")
+
+    def _on_state(self, previous: ObsState, state: ObsState) -> None:
+        if state.connected and not previous.connected:
+            self._retry_at = 0.0  # o OBS voltou: se ficou algo por desfazer, é agora
+        # Corte feito pelo painel ou pelo Claude com a inserção no ar: ela acabou, mas a automação segue ligada.
+        mark = self.airing.mark
+        if self.airing.step == Step.NO_AR and mark and state.program and state.program.uuid != mark.target:
+            self._abort(f"a cena no ar passou para '{state.program.name}'")
+
+    def _abort(self, reason: str, camera: Scene | None = None) -> None:
+        """Interrompe a inserção. Quem desfaz tudo é ela mesma. Se já está voltando para a câmera, deixa terminar."""
+        if self.busy and not self._abort_reason and self.airing.step != Step.SAINDO:
+            self._abort_reason, self._abort_to = reason, camera
+            # por último na fila: cancelada antes de começar, a tarefa não chegaria a anotar nada
+            asyncio.get_running_loop().call_soon(self._insertion.cancel)
+
+    async def _abort_and_wait(self, reason: str, camera: Scene | None = None) -> None:
+        if self.busy:
+            self._abort(reason, camera)
+            await asyncio.wait({self._insertion}, timeout=STOP_TIMEOUT_S)
+
+    async def panic(self, principal: Principal) -> str:
+        """Desliga a automação, tira a inserção do ar e corta para a câmera padrão. NÃO para a transmissão."""
+        self._set_mode(Mode.DESLIGADO, "botão de pânico")
+        steps, problem = ["automação desligada"], ""
+        try:
+            state = await self.obs.refresh()
+            camera = resolver.default_camera(state, settings_store.roles())
+            if self.busy:
+                await self._abort_and_wait("botão de pânico", camera)
+                steps.append("inserção interrompida")
+            elif self.airing.mark:
+                await self._settle(camera)
+            if not state.connected:
+                raise ObsOffline(state.error)
+            if camera is None:
+                raise ObsError("nenhuma câmera padrão disponível no OBS")
+            if (await self.obs.refresh()).program != camera:
+                await self.airing.switcher.cut(camera, DRY_CUT, give_back_preview=True)
+            steps.append(f"no ar: {camera.name}")
+        except Exception as exc:  # noqa: BLE001 - o que já foi feito precisa ser dito
+            log.exception("Problema no botão de pânico")
+            problem = str(exc)
+        detail = "; ".join(steps + ([f"ERRO: {problem}"] if problem else []))
+        audit.record(source="automacao", action="botao_panico", result="erro" if problem else "ok", principal=principal,
+                     detail=detail)
+        self._event(f"PÂNICO: {detail}", "alerta")
+        if problem:
+            return f"Pânico executado com problema: {detail}."
+        return f"Pânico executado: {detail}. A transmissão NÃO foi parada."
+
+    # ------------------------------------------------------------- situação
+    def display_state(self) -> str:
+        if self.stuck:
+            return "ERRO"
+        return "EXECUTANDO_INSERCAO" if self.mode == Mode.LIGADO and self.current else str(self.mode)
+
+    def next_events(self, count: int = 3) -> list[str]:
+        if self.mode != Mode.LIGADO:
+            return []
+        upcoming = scheduler.upcoming(self.now(), settings_store.automation(), count=count)
+        return [f"{KIND_LABELS[slot.kind].lower()} às {slot.due:%H:%M}" for slot in upcoming]
+
+    def status(self) -> dict[str, Any]:
+        state, resume, now = self.display_state(), self.resume_at(), self.current
+        text = MODE_LABELS[state] + (f". Volta sozinho às {resume:%H:%M}" if resume else "")
+        return {
+            "estado": state,
+            "estado_texto": f"{text}: {self.stuck}" if self.stuck else text,
+            "retomada_automatica": f"{resume:%H:%M}" if resume else None,
+            "proximos_eventos": self.next_events(3),
+            "insercao_atual": {"tipo": now.kind, "titulo": now.title, "etapa": self.airing.step or "preparando",
+                               "origem": now.trigger, "inicio": now.started_at.isoformat()} if now else None,
+            "ultimo_erro": self.last_error or None,
+            "ultima_intervencao_manual": {"quando": self.last_manual_change[0].isoformat(),
+                                          "descricao": self.last_manual_change[1]} if self.last_manual_change else None,
+            "alertas_papeis": resolver.role_problems(self.obs.state, settings_store.roles()),
+            "patrocinadores_com_defeito": {s.name: s.last_failure for s in sponsors.failing_sponsors()},
+            "eventos_recentes": [{"quando": e.at.isoformat(), "texto": e.text, "nivel": e.level}
+                                 for e in self.events[:-9:-1]],
+        }
+
+    # ------------------------------------------------------------- horários
+    async def tick(self) -> None:
+        clock = asyncio.get_running_loop().time()
+        if self.airing.mark and not self.busy and self.obs.state.connected and clock >= self._retry_at:
+            await self._recover()
+        if clock - self._cleaned_at > CLEANUP_EVERY_S:
+            self._cleaned_at = clock
+            await asyncio.to_thread(news.cleanup_media, self.media_dir, settings_store.automation().limpeza_midia_dias)
+        self._resume_if_quiet()
+        if self.mode != Mode.LIGADO:
+            return
+        cfg, now = settings_store.automation(), self.now()
+        block = scheduler.block_start(now, cfg.bloco_minutos)
+        # o bloco anterior entra porque o prazo dele pode avançar sobre o atual
+        previous = block - timedelta(minutes=cfg.bloco_minutos)
+        self.slots = {key: slot for key, slot in self.slots.items() if key[0] >= previous}
+        for start in (previous, block):
+            for kind in scheduler.KINDS:
+                times = scheduler.slot_times(start, kind, cfg)
+                if scheduler.enabled(kind, cfg) and (self.activated_at is None or times.due >= self.activated_at):
+                    self._handle_slot(times, self.slots.setdefault((start, kind), Slot()), now, cfg)
+
+    def _handle_slot(self, times: scheduler.SlotTimes, slot: Slot, now: datetime,
+                     cfg: settings_store.AutomationConfig) -> None:
+        if slot.status != "pendente":
+            return
+        if now >= times.deadline:
+            slot.status = "concluido"
+            paused = "a automação estava pausada por mexida manual" if self._paused_during(times.due) else ""
+            reason = slot.reason or paused or "o prazo do bloco acabou"
+            self._record(Insertion(times.kind, "automatico", times.block), "pulado", reason)
+            self._event(f"{KIND_LABELS[times.kind]} das {times.due:%H:%M} não entrou: {reason}", "alerta")
+            return
+        ready = times.kind != "noticia" or self._news_ready(slot)
+        early = timedelta(seconds=0 if ready else cfg.preparacao_s)
+        if now < times.due - early:
+            return
+        if slot.last_attempt and (now - slot.last_attempt).total_seconds() < cfg.intervalo_tentativa_s:
+            return
+        if not ready:
+            if not slot.preparing:
+                slot.last_attempt, slot.preparing = now, True
+                self._spawn(self._prepare(slot), "preparar-noticia")
+            return
+        slot.last_attempt = now
+        try:
+            self._check(times.kind, automatic=True)
+        except PreconditionFailed as exc:
+            slot.reason = str(exc)
+            return
+        slot.status = "executando"
+        self._start(Insertion(times.kind, "automatico", times.block), slot=slot, prepared=slot.prepared)
+
+    @staticmethod
+    def _news_ready(slot: Slot) -> bool:
+        return (slot.prepared is not None and (now_utc() - slot.prepared.prepared_at).total_seconds() < NEWS_FRESH_S
+                and not news.is_blocked(slot.prepared.news_id))
+
+    async def _prepare(self, slot: Slot) -> None:
+        """Escolhe a notícia e baixa a foto antes da hora."""
+        try:
+            slot.prepared, slot.reason = await news.prepare_news(self.media_dir)
+            if slot.prepared:
+                slot.last_attempt = None  # pronta: não precisa esperar o intervalo entre tentativas
+        except Exception as exc:  # noqa: BLE001
+            slot.reason = f"falha ao preparar a notícia: {exc}"
+            log.exception("Falha ao preparar a notícia")
+        finally:
+            slot.preparing = False
+
+    # -------------------------------------------------------- pré-condições
+    def _check(self, kind: str, *, automatic: bool, sponsor: Sponsor | None = None) -> None:
+        state, roles, cfg = self.obs.state, settings_store.roles(), settings_store.automation()
+        if not state.connected:
+            raise PreconditionFailed(f"OBS desconectado: {state.error}")
+        if self.busy:
+            raise PreconditionFailed("outra inserção está em andamento")
+        if self.airing.mark:
+            raise PreconditionFailed("a última inserção ainda está sendo desfeita")
+        problems = resolver.role_problems(state, roles)
+        needed = ["cameras", "camera_padrao"]
+        if kind == "noticia":
+            needed.append("noticia")
+        elif sponsor is not None and sponsor.material_type != "cena":
+            needed.append("card" if sponsor.material_type == "card" else "patrocinio")
+        if found := [problems[role] for role in needed if role in problems]:
+            raise PreconditionFailed("; ".join(found))
+        if state.program not in resolver.cameras(state, roles):
+            raise PreconditionFailed(f"a cena no ar não é uma câmera (é '{state.program.name if state.program else '—'}')")
+        if not automatic:
+            return
+        if self.last_insertion_end is not None:
+            wait = cfg.intervalo_minimo_entre_insercoes_s - (now_utc() - self.last_insertion_end).total_seconds()
+            if wait > 0:
+                raise PreconditionFailed(f"o intervalo mínimo entre inserções é de {cfg.intervalo_minimo_entre_insercoes_s} s")
+        if kind == "patrocinador" and sponsors.next_in_rotation() is None:
+            raise PreconditionFailed(self._no_sponsor())
+
+    @staticmethod
+    def _no_sponsor() -> str:
+        failing = ", ".join(s.name for s in sponsors.failing_sponsors())
+        return f"nenhum patrocinador pronto; com defeito no material: {failing}" if failing else \
+            "nenhum patrocinador ativo, dentro da validade e com material"
+
+    def _camera_on_air(self) -> Scene:
+        camera = self.obs.state.program
+        if camera is None or camera not in resolver.cameras(self.obs.state, settings_store.roles()):
+            raise PreconditionFailed("a cena no ar não é uma câmera")
+        return camera
+
+    # ------------------------------------------------------------- inserção
+    def insert_news_now(self, news_id: int | None = None) -> str:
+        self._check("noticia", automatic=False)
+        self._start(Insertion("noticia", "manual", news_id=news_id))
+        return "A notícia vai entrar no ar (o resultado aparece em Exibições)."
+
+    def insert_sponsor_now(self, sponsor_id: int | None = None) -> str:
+        """Um escolhido entra mesmo que esteja de lado por defeito: pode ter sido consertado."""
+        sponsor = sponsors.get_sponsor(sponsor_id) if sponsor_id else sponsors.next_in_rotation()
+        if sponsor is None:
+            raise PreconditionFailed("patrocinador não encontrado" if sponsor_id else self._no_sponsor())
+        self._check("patrocinador", automatic=False, sponsor=sponsor)
+        self._start(Insertion("patrocinador", "manual", sponsor=sponsor if sponsor_id else None))
+        return f"O patrocinador '{sponsor.name}' vai entrar no ar (o resultado aparece em Exibições)."
+
+    def _start(self, item: Insertion, *, slot: Slot | None = None, prepared: PreparedNews | None = None) -> None:
+        self.current, self._abort_reason, self._abort_to = item, "", None
+        self.airing.reached_air = False
+        work = self._air_news(item, prepared) if item.kind == "noticia" else self._air_sponsor(item)
+        self._insertion = self._spawn(self._insert(item, work, slot), f"insercao-{item.kind}")
+
+    async def _insert(self, item: Insertion, work: Awaitable[float], slot: Slot | None) -> None:
+        """Exibe, e aconteça o que acontecer volta para a câmera e anota o resultado."""
+        result, reason, seconds, again = "exibido", "", None, False
+        try:
+            seconds = await work
+        except asyncio.CancelledError:
+            if not self._abort_reason:
+                raise
+            asyncio.current_task().uncancel()
+            result, reason = "interrompido", self._abort_reason
+        except OperatorTookOver as exc:
+            result, reason = "interrompido", f"intervenção manual ({exc})"
+            self.last_manual_change, self.last_manual_at = (now_utc(), str(exc)), self.now()
+            self._pause(str(exc))
+        except PreconditionFailed as exc:
+            result, reason, again = "pulado", str(exc), True
+        except (MaterialError, ObsError) as exc:
+            result, reason = "falhou", str(exc)
+            again = isinstance(exc, MaterialError) or not self.airing.reached_air
+        except Exception as exc:  # noqa: BLE001
+            result, reason = "falhou", str(exc) or type(exc).__name__
+            log.exception("Erro inesperado na inserção")
+        try:
+            if result != "exibido":
+                await self._settle(self._abort_to)
+        finally:
+            self._close(item, slot if slot and again else None, result, reason, seconds)
+            if slot is not None and slot.status == "executando":
+                slot.status = "concluido"
+
+    def _close(self, item: Insertion, retry: Slot | None, result: str, reason: str, seconds: float | None) -> None:
+        self.current = None
+        if self.airing.reached_air:
+            self.last_insertion_end = now_utc()
+        label = f"{KIND_LABELS[item.kind]} '{item.title}'" if item.title else KIND_LABELS[item.kind]
+        if retry is not None:  # ainda dá para tentar neste bloco
+            known, retry.status, retry.reason = retry.reason, "pendente", reason
+            if not self.airing.reached_air:  # ninguém viu nada: só vira registro se o prazo acabar
+                if known != reason:
+                    self._event(f"{label}: não entrou ainda, vai tentar de novo ({reason})", "alerta")
+                return
+        self._record(item, result, reason, seconds)
+        if result == "exibido":
+            self._event(f"{label} no ar por {seconds:.0f} s")
+            return
+        self._event(f"{label}: {RESULT_TEXTS[result]} ({reason})", "alerta")
+        if result == "falhou":
+            self.last_error = f"{label}: {reason}"
+            audit.record(source="automacao", action=f"insercao_{item.kind}", result="erro", principal=SYSTEM_PRINCIPAL,
+                         detail=reason)
+
+    async def _air_news(self, item: Insertion, prepared: PreparedNews | None) -> float:
+        if prepared is None:
+            prepared, reason = await news.prepare_news(self.media_dir, item.news_id)
+            if prepared is None:
+                raise PreconditionFailed(reason)
+        item.title, item.news_id = prepared.title, prepared.news_id
+        camera = self._camera_on_air()
+        seconds = await self.airing.run(await content.news(self.obs, camera, prepared), camera)
+        news.mark_shown(prepared.news_id)
+        return seconds
+
+    async def _air_sponsor(self, item: Insertion) -> float:
+        """Exibe o escolhido ou o próximo do rodízio. Material com defeito não segura a fila: passa para o seguinte."""
+        chosen = item.sponsor is not None
+        while True:
+            sponsor = item.sponsor if chosen else sponsors.next_in_rotation()
+            if sponsor is None:
+                raise PreconditionFailed(self._no_sponsor())
+            item.title, item.sponsor = sponsor.name, sponsor
+            camera = self._camera_on_air()
+            try:
+                seconds = await self.airing.run(await content.sponsor(self.obs, camera, sponsor), camera)
+            except MaterialError as exc:
+                sponsors.set_aside(sponsor.id, str(exc))
+                if chosen or self.airing.reached_air:
+                    raise
+                self._record(item, "falhou", str(exc))
+                self._event(f"Patrocinador '{sponsor.name}' ficou de lado por 1 h: {exc}", "alerta")
+                continue
+            sponsors.mark_shown(sponsor.id)
+            return seconds
+
+    # ------------------------------------------------------------- conserto
+    async def _settle(self, camera: Scene | None = None) -> bool:
+        """Desfaz a inserção que acabou mal. Se não der agora, o agendador tenta de novo a cada 10 s."""
+        try:
+            back = await self.airing.settle(camera)
+        except Exception as exc:  # noqa: BLE001
+            self._retry_at = asyncio.get_running_loop().time() + RECOVERY_EVERY_S
+            if self.stuck != str(exc):
+                self._event(f"Ainda não deu para voltar para a câmera: {exc}", "alerta")
+            self.stuck = self.last_error = str(exc)
+            return False
+        self.stuck = ""
+        if back is not None:
+            self._event(f"A imagem voltou para '{back.name}'", "alerta")
+        return True
+
+    async def _recover(self) -> None:
+        """Uma inserção ficou pela metade: o serviço caiu, ou o OBS fechou, com ela no ar."""
+        if await self._settle():
+            audit.record(source="automacao", action="recuperacao_apos_queda", result="ok", principal=SYSTEM_PRINCIPAL,
+                         detail="a inserção que ficou pela metade foi desfeita")
+
+    # ------------------------------------------------------------- registro
+    def _record(self, item: Insertion, result: str, reason: str, seconds: float | None = None) -> None:
+        with db_session() as session:
+            session.add(DisplayLog(
+                started_at=item.started_at, ended_at=now_utc(), kind=item.kind, trigger=item.trigger,
+                item_title=item.title[:500], news_id=item.news_id, sponsor_id=item.sponsor.id if item.sponsor else None,
+                sponsor_name=item.sponsor.name if item.sponsor else "", program_name=settings_store.gc().programa,
+                result=result, reason=reason[:2000], block_start=item.block, duration_s=round(seconds, 1) if seconds else None,
+            ))

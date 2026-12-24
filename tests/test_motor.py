@@ -1,0 +1,661 @@
+"""Motor da automação contra o OBS de mentira: do corte de entrada à volta para a câmera, inclusive quando dá errado."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from PIL import Image
+
+from app import settings_store
+from app.auth.permissions import SYSTEM_PRINCIPAL
+from app.automation import content
+from app.automation.engine import Mode, PreconditionFailed
+from app.db.models import AuditLog, DisplayLog, NewsItem, Sponsor
+from app.db.session import db_session
+from app.services import Services
+from app.settings_store import RolesConfig, TransitionConfig
+from app.sponsors import service as sponsors
+from app.timeutil import local_tz, now_utc
+from tests.conftest import configure, eventually
+
+RADIO = "Áudio da mesa"
+
+
+class Gate:
+    """No lugar da espera com a inserção no ar: segura até `release()`."""
+
+    def __init__(self) -> None:
+        self.open, self.waiting = asyncio.Event(), False
+
+    async def __call__(self, seconds: float) -> None:
+        if seconds < 1:
+            await asyncio.sleep(seconds)
+            return
+        self.waiting = True
+        await self.open.wait()
+        self.waiting = False
+
+    def release(self) -> None:
+        self.open.set()
+
+
+@pytest.fixture
+def engine(services):
+    services.engine.airing.sleep = Gate()
+    return services.engine
+
+
+@pytest.fixture
+def sim(simulator):
+    return simulator.sim
+
+
+def add_news(title: str = "Nova ponte é inaugurada", minutes_ago: int = 5) -> int:
+    with db_session() as session:
+        item = NewsItem(guid=title, title=title, link="https://portal.exemplo.test/n", image_url="https://img.test/a.jpg",
+                        published_at=now_utc() - timedelta(minutes=minutes_ago))
+        session.add(item)
+        session.flush()
+        return item.id
+
+
+def add_file(path: Path, kind: str, name: str, **data) -> Sponsor:
+    sponsor = sponsors.create_sponsor({"name": name, **data})
+    with db_session() as session:
+        row = session.get(Sponsor, sponsor.id)
+        row.file_path, row.file_kind = str(path), kind
+        return row
+
+
+@pytest.fixture
+def add_video(sim, tmp_path):
+    def add(name: str, seconds: float | None = 0.8) -> Sponsor:
+        """Patrocinador com vídeo. `seconds=None`: arquivo com defeito."""
+        path = tmp_path / f"{name}.mp4"
+        path.write_bytes(b"video")
+        sim.videos[str(path)] = seconds
+        return add_file(path, "video", name)
+
+    return add
+
+
+def displays() -> list[tuple[str, str, str]]:
+    with db_session() as session:
+        return [(d.kind, d.item_title, d.result) for d in session.query(DisplayLog).order_by(DisplayLog.id)]
+
+
+def last_display() -> DisplayLog:
+    with db_session() as session:
+        return session.query(DisplayLog).order_by(DisplayLog.id.desc()).first()
+
+
+def actions() -> list[str]:
+    with db_session() as session:
+        return [a.action for a in session.query(AuditLog).order_by(AuditLog.id)]
+
+
+async def on_air(engine) -> None:
+    await eventually(lambda: engine.airing.sleep.waiting)
+
+
+async def finished(engine) -> None:
+    await eventually(lambda: engine.current is None and not engine.busy)
+
+
+def gc_state(sim) -> dict:
+    return json.loads(sim.vendor_events[-1]["event_data"]["estado"])
+
+
+def assert_all_given_back(sim, scene: str = "CAM FRENTE") -> None:
+    """Câmera no ar, transição do operador de volta e nada por desfazer."""
+    assert (sim.on_screen, sim.transition, sim.duration_ms) == (scene, "Cortar", 300)
+    assert settings_store.get_raw(settings_store.KEY_INSERTION) is None
+
+
+# ------------------------------------------------------------- caminho normal
+async def test_noticia_do_comeco_ao_fim(engine, sim):
+    news_id = add_news()
+    sim.sound_log.clear()
+    assert "vai entrar" in engine.insert_news_now()
+    await on_air(engine)
+    assert sim.on_screen == "NOTICIA AUTO"
+    fields = parse_qs(urlparse(sim.input("NOTICIA AUTO (arte)").settings["url"]).query)
+    assert fields["titulo"] == ["NOVA PONTE É INAUGURADA"]
+    assert fields["imagem"][0].startswith("file:///")
+    assert "Webcam da frente" in sim.shown_names()  # a câmera na janelinha
+    assert gc_state(sim)["insercao"] is True  # o cartão do programa sai da frente
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert gc_state(sim)["insercao"] is False
+    assert all(RADIO in sounding for sounding in sim.sound_log)  # o som da rádio não parou em momento nenhum
+    row = last_display()
+    assert (row.kind, row.result, row.trigger, row.item_title) == ("noticia", "exibido", "manual", "NOVA PONTE É INAUGURADA")
+    assert row.duration_s is not None
+    with db_session() as session:
+        assert session.get(NewsItem, news_id).show_count == 1
+    assert engine.mode == Mode.DESLIGADO  # pedir uma notícia não liga a automação
+
+
+async def test_video_do_patrocinador_toca_mudo_e_volta_antes_do_fim(engine, sim, add_video):
+    sponsor = add_video("Mercado Exemplo", 1.2)
+    sim.sound_log.clear()
+    engine.insert_sponsor_now()
+    await eventually(lambda: sim.on_screen == "PATROCINIO AUTO")
+    assert "PATROCINIO AUTO (vídeo)" in sim.shown_names()
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert all(sounding == {RADIO} for sounding in sim.sound_log)
+    assert sim.flashes == []  # nenhum quadro antigo na entrada
+    row = last_display()
+    assert (row.result, row.sponsor_name) == ("exibido", "Mercado Exemplo")
+    assert 0.6 <= row.duration_s < 1.2
+    assert sponsors.get_sponsor(sponsor.id).show_count == 1
+
+
+async def test_som_do_video_pode_ser_liberado(engine, sim, add_video):
+    configure(patrocinador_sem_som=False)
+    add_video("Mercado Exemplo", 0.8)
+    sim.sound_log.clear()
+    engine.insert_sponsor_now()
+    await finished(engine)
+    assert any("PATROCINIO AUTO (vídeo)" in sounding for sounding in sim.sound_log)
+    assert all(RADIO in sounding for sounding in sim.sound_log)
+
+
+async def test_imagem_e_card(engine, sim, tmp_path):
+    picture = tmp_path / "arte.png"
+    Image.new("RGB", (192, 108), "red").save(picture)
+    add_file(picture, "imagem", "Ótica Exemplo", duration_s=4)
+    sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "card", "phrase": "Pão quente às 17h",
+                             "phone": "(66) 3500-0000", "instagram": "@padaria"})
+    engine.airing.sleep.release()
+    for _ in range(2):
+        engine.insert_sponsor_now()
+        await finished(engine)
+        assert_all_given_back(sim)
+    assert displays() == [("patrocinador", "Ótica Exemplo", "exibido"), ("patrocinador", "Padaria Exemplo", "exibido")]
+    assert sim.input("PATROCINIO AUTO (imagem)").settings["file"] == str(picture)
+    fields = parse_qs(urlparse(sim.input("PATROCINIO CARD (arte)").settings["url"]).query)
+    assert (fields["nome"], fields["frase"]) == (["Padaria Exemplo"], ["Pão quente às 17h"])
+
+
+async def test_volta_para_a_camera_que_estava_no_ar(engine, services, sim, simulator):
+    add_news()
+    await services.switcher.cut(services.obs.state.scene_by_name("CAM LADO"), TransitionConfig(tipo="cut"))
+    engine.insert_news_now()
+    await on_air(engine)
+    assert "Webcam do lado" in sim.shown_names() and "Webcam da frente" not in sim.shown_names()
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert_all_given_back(sim, "CAM LADO")
+
+
+async def test_so_entra_com_uma_camera_no_ar(engine, services, sim, simulator):
+    simulator.run(lambda: sim.cut(sim.add_scene("VINHETA").uuid))
+    await eventually(lambda: services.obs.state.program.name == "VINHETA")
+    with pytest.raises(PreconditionFailed, match="não é uma câmera"):
+        engine.insert_news_now()
+    with pytest.raises(PreconditionFailed, match="nenhum patrocinador"):
+        engine.insert_sponsor_now()
+
+
+# ----------------------------------------------------------- cena do operador
+@pytest.fixture
+def operator_scene(sim, simulator):
+    """Cena do operador com um vídeo com som, sem o som da rádio."""
+    def build() -> None:
+        scene = sim.add_scene("ANUNCIO DO OPERADOR")
+        sim.videos["C:/anuncio.mp4"] = 0.8
+        sim.add_input("Vídeo do anúncio", "ffmpeg_source", scene, local_file="C:/anuncio.mp4")
+
+    simulator.run(build)
+    return sim.scene("ANUNCIO DO OPERADOR")
+
+
+async def test_cena_sem_o_som_da_radio_nao_vai_ao_ar(engine, services, sim, operator_scene):
+    await eventually(lambda: services.obs.state.scene_by_name("ANUNCIO DO OPERADOR"))
+    sponsor = sponsors.create_sponsor({"name": "Loja Exemplo", "material_type": "cena", "scene_name": "ANUNCIO DO OPERADOR"})
+    engine.insert_sponsor_now(sponsor.id)
+    await finished(engine)
+    assert "ANUNCIO DO OPERADOR" not in sim.picture_log
+    assert last_display().result == "falhou"
+    assert "sem o som da rádio" in sponsors.get_sponsor(sponsor.id).last_failure
+
+
+async def test_cena_do_operador_entra_muda_e_volta_com_o_som_que_tinha(engine, services, sim, simulator, operator_scene):
+    simulator.run(lambda: sim.add_item(operator_scene, sim.input(RADIO).uuid))
+    await eventually(lambda: services.obs.state.scene_by_name("ANUNCIO DO OPERADOR"))
+    sponsor = sponsors.create_sponsor({"name": "Loja Exemplo", "material_type": "cena", "scene_name": "ANUNCIO DO OPERADOR"})
+    sim.sound_log.clear()
+    engine.insert_sponsor_now(sponsor.id)
+    await eventually(lambda: sim.on_screen == "ANUNCIO DO OPERADOR")
+    assert sim.input("Vídeo do anúncio").muted is True
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert last_display().result == "exibido"
+    assert sim.input("Vídeo do anúncio").muted is False
+    assert all("Vídeo do anúncio" not in sounding for sounding in sim.sound_log[:-1])
+    assert sponsors.get_sponsor(sponsor.id).scene_uuid == operator_scene.uuid
+
+
+# --------------------------------------------------------- material com defeito
+async def test_video_com_defeito_nao_segura_a_fila(engine, sim, add_video):
+    broken, good = add_video("Com Defeito", None), add_video("Bom", 0.8)
+    engine.insert_sponsor_now()
+    await finished(engine)
+    assert displays() == [("patrocinador", "Com Defeito", "falhou"), ("patrocinador", "Bom", "exibido")]
+    aside = sponsors.get_sponsor(broken.id)
+    assert "defeito" in aside.last_failure and aside.aside_until > now_utc() + timedelta(minutes=50)
+    assert engine.status()["patrocinadores_com_defeito"] == {"Com Defeito": aside.last_failure}
+    assert sponsors.next_in_rotation().id == good.id  # o próximo não é o que está de lado
+    sponsors.try_again(broken.id)
+    assert sponsors.next_in_rotation().id == broken.id
+
+
+async def test_video_que_para_no_ar_volta_na_hora(engine, sim, monkeypatch, add_video):
+    sponsor = add_video("Mercado Exemplo", 0.8)
+    load = content.media.load
+
+    async def then_breaks(obs, source, path):
+        seconds = await load(obs, source, path)
+        sim.videos[str(path)] = None
+        return seconds
+
+    monkeypatch.setattr(content.media, "load", then_breaks)
+    monkeypatch.setattr("app.automation.airing.VIDEO_START_S", 0.3)
+    engine.insert_sponsor_now(sponsor.id)
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert (last_display().result, last_display().reason) == ("falhou", "o vídeo não começou a tocar no ar")
+    assert sponsors.get_sponsor(sponsor.id).last_failure
+    assert "Mercado Exemplo" in engine.status()["ultimo_erro"]
+
+
+async def test_todos_com_defeito_explica(engine, sim, add_video):
+    add_video("Um", None)
+    engine.insert_sponsor_now()
+    await finished(engine)
+    with pytest.raises(PreconditionFailed, match="com defeito no material: Um"):
+        engine.insert_sponsor_now()
+
+
+# --------------------------------------------------------- alguém mexe no meio
+async def test_corte_no_obs_durante_a_insercao_pausa_e_respeita(engine, services, sim, simulator):
+    add_news()
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    engine.insert_news_now()
+    await on_air(engine)
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await finished(engine)
+    assert_all_given_back(sim, "CAM LADO")
+    assert engine.mode == Mode.PAUSADO_MANUAL
+    assert last_display().result == "interrompido" and "CAM LADO" in last_display().reason
+    assert "pausa_intervencao_manual" in actions()
+
+
+async def test_corte_pelo_painel_encerra_a_insercao_sem_pausar(engine, services, sim):
+    add_news()
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    engine.insert_news_now()
+    await on_air(engine)
+    await services.switcher.cut(services.obs.state.scene_by_name("CAM LADO"), TransitionConfig(tipo="cut"))
+    await finished(engine)
+    assert_all_given_back(sim, "CAM LADO")
+    assert engine.mode == Mode.LIGADO
+    assert last_display().result == "interrompido"
+
+
+@pytest.mark.parametrize("studio", [False, True])
+async def test_corte_do_operador_no_meio_da_entrada(engine, services, sim, simulator, studio):
+    add_news()
+    if studio:
+        simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    lado = sim.scene("CAM LADO").uuid
+    sim.once("SceneTransitionStarted", lambda: sim.cut(lado))
+    engine.insert_news_now()
+    await finished(engine)
+    await eventually(lambda: sim.running is None)
+    assert_all_given_back(sim, "CAM LADO")
+    assert last_display().result == "interrompido"
+
+
+@pytest.mark.parametrize("moment", ["r_GetSceneSceneTransitionOverride", "r_GetCurrentProgramScene"])
+async def test_corte_no_ultimo_instante_antes_da_entrada(engine, sim, moment):
+    """O operador corta enquanto o sistema se prepara para cortar: a imagem tem de ficar na cena dele."""
+    add_news()
+    original, lado = getattr(sim, moment), sim.scene("CAM LADO").uuid
+
+    def cut_first(data):
+        setattr(sim, moment, original)
+        sim.cut(lado)
+        return original(data)
+
+    setattr(sim, moment, cut_first)
+    engine.insert_news_now()
+    await finished(engine)
+    await eventually(lambda: sim.running is None)
+    assert_all_given_back(sim, "CAM LADO")
+    assert last_display().result == "interrompido"
+
+
+async def test_corte_na_hora_da_volta_fica_com_o_operador(engine, services, sim):
+    add_news()
+    simulator_cut = sim.scene("CAM LADO").uuid
+    engine.insert_news_now()
+    await on_air(engine)
+    sim.once("SceneTransitionStarted", lambda: sim.cut(simulator_cut))
+    engine.airing.sleep.release()
+    await finished(engine)
+    await eventually(lambda: sim.running is None)
+    assert_all_given_back(sim, "CAM LADO")
+    assert last_display().result == "exibido"  # ficou no ar o tempo todo
+
+
+async def test_panico(engine, services, sim, simulator):
+    add_news()
+    sim.streaming = True
+    await services.switcher.cut(services.obs.state.scene_by_name("CAM LADO"), TransitionConfig(tipo="cut"))
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    engine.insert_news_now()
+    await on_air(engine)
+    sim.picture_log.clear()
+    text = await engine.panic(SYSTEM_PRINCIPAL)
+    assert "NÃO foi parada" in text
+    assert_all_given_back(sim, "CAM FRENTE")  # a câmera padrão, não a que estava antes
+    assert sim.picture_log == ["CAM FRENTE"]  # direto, sem passar por outra
+    assert (engine.mode, sim.streaming) == (Mode.DESLIGADO, True)
+    assert last_display().reason == "botão de pânico"
+
+
+async def test_panico_com_o_obs_fechado_diz_o_que_houve(engine, services, simulator):
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    await asyncio.to_thread(simulator.close)
+    await eventually(lambda: not services.obs.state.connected)
+    text = await engine.panic(SYSTEM_PRINCIPAL)
+    assert "com problema" in text and "OBS" in text
+    assert engine.mode == Mode.DESLIGADO
+    simulator.open()
+
+
+# ----------------------------------------------------- paradas, quedas e volta
+async def test_parar_o_servico_volta_para_a_camera(engine, services, sim):
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    await services.stop()
+    assert_all_given_back(sim)
+    assert last_display().reason == "o serviço foi encerrado"
+
+
+async def test_queda_do_servico_no_meio_da_insercao(engine, services, env, sim, simulator, operator_scene):
+    """O serviço morre sem aviso com a inserção no ar. Ao voltar, desfaz tudo o que ficou para trás."""
+    simulator.run(lambda: sim.add_item(operator_scene, sim.input(RADIO).uuid))
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    lado = sim.preview = sim.scene("CAM LADO").uuid
+    sim.input("Vídeo do anúncio").settings["looping"] = True
+    await eventually(lambda: services.obs.state.scene_by_name("ANUNCIO DO OPERADOR"))
+    sponsor = sponsors.create_sponsor({"name": "Loja Exemplo", "material_type": "cena", "scene_name": "ANUNCIO DO OPERADOR"})
+    engine.insert_sponsor_now(sponsor.id)
+    await on_air(engine)
+    engine._insertion.cancel()  # morte súbita: nada é desfeito
+    await asyncio.wait({engine._insertion})
+    engine._loop_task.cancel()
+    await services.obs.stop()
+    # e o corte de saída tinha acabado de começar: a transição e o preview do operador não tinham voltado
+    mark = settings_store.get_raw(settings_store.KEY_INSERTION)
+    assert mark["target"] == operator_scene.uuid
+    mark["setup"] = {"transition": "Cortar", "ours": "Esmaecer", "duration_ms": 300, "override": {}, "preview": lado}
+    settings_store.set_raw(settings_store.KEY_INSERTION, mark)
+    sim.transition, sim.duration_ms, sim.preview = "Esmaecer", 60, operator_scene.uuid
+
+    reborn = Services(env, news_transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
+    await reborn.start()
+    await eventually(lambda: settings_store.get_raw(settings_store.KEY_INSERTION) is None)
+    assert_all_given_back(sim)
+    assert sim.preview == lado
+    assert sim.input("Vídeo do anúncio").muted is False
+    assert "recuperacao_apos_queda" in actions()
+    assert reborn.engine.mode == Mode.DESLIGADO
+    await reborn.stop()
+
+
+async def test_obs_fecha_no_meio_e_a_volta_e_automatica(engine, services, sim, simulator, monkeypatch):
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    await asyncio.to_thread(simulator.close)
+    await eventually(lambda: not services.obs.state.connected)
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert engine.status()["estado"] == "ERRO"
+    assert last_display().result == "falhou"
+    with pytest.raises(PreconditionFailed):
+        engine.insert_news_now()
+    simulator.open()
+    await eventually(lambda: engine.airing.mark is None)
+    assert_all_given_back(sim)
+    assert engine.status()["estado"] == "DESLIGADO"
+
+
+async def test_sem_camera_para_voltar_continua_tentando(engine, services, sim, simulator, monkeypatch):
+    monkeypatch.setattr("app.automation.engine.RECOVERY_EVERY_S", 0.05)
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    roles = settings_store.roles()
+    settings_store.save(settings_store.KEY_ROLES, RolesConfig())
+    simulator.run(lambda: sim.r_RemoveScene({"sceneName": "CAM FRENTE"}))
+    engine._abort("teste")
+    await finished(engine)
+    assert "escolha as câmeras" in engine.status()["estado_texto"]
+    roles.camera_padrao = roles.cameras[1]
+    settings_store.save(settings_store.KEY_ROLES, roles)
+    await eventually(lambda: engine.airing.mark is None)
+    assert_all_given_back(sim, "CAM LADO")
+
+
+# ------------------------------------------------------------------- horários
+class Clock:
+    """Relógio do motor, num bloco de 10 min que começa às 14h."""
+
+    def __init__(self) -> None:
+        self.block = datetime.combine(date.today(), datetime.min.time(), local_tz()) + timedelta(hours=14)
+        self.value = self.block
+
+    def __call__(self) -> datetime:
+        return self.value
+
+    def at(self, minutes: float) -> None:
+        self.value = self.block + timedelta(minutes=minutes)
+
+
+@pytest.fixture
+def clock(engine):
+    """Relógio parado e agendador na mão do teste."""
+    engine._loop_task.cancel()
+    engine.now = Clock()
+    engine.airing.sleep.release()
+    configure(intervalo_minimo_entre_insercoes_s=0)
+    return engine.now
+
+
+async def test_noticia_e_patrocinador_no_horario(engine, sim, clock, add_video):
+    configure(noticia_ativa=True, patrocinador_ativo=True)
+    add_news("Automática das duas")
+    add_video("Mercado Exemplo", 0.8)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    assert engine.next_events(2) == ["notícia às 14:02", "patrocinador às 14:07"]
+    clock.at(1.4)
+    await engine.tick()
+    assert not any(slot.preparing for slot in engine.slots.values())
+    clock.at(1.6)  # 24 s antes: escolhe e baixa a foto
+    await engine.tick()
+    await eventually(lambda: any(slot.prepared for slot in engine.slots.values()))
+    assert engine.current is None
+    clock.at(2)
+    await engine.tick()
+    assert engine.status()["estado"] == "EXECUTANDO_INSERCAO"
+    await finished(engine)
+    clock.at(7)
+    await engine.tick()
+    await finished(engine)
+    clock.at(8)
+    await engine.tick()  # cada horário vale uma vez só
+    assert not engine.busy
+    assert displays() == [("noticia", "AUTOMÁTICA DAS DUAS", "exibido"), ("patrocinador", "Mercado Exemplo", "exibido")]
+    assert last_display().trigger == "automatico" and last_display().block_start is not None
+
+
+async def test_sem_noticia_tenta_ate_o_limite_e_anota(engine, clock):
+    configure(noticia_ativa=True)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    for minutes in (2, 2.1, 5):
+        clock.at(minutes)
+        await engine.tick()
+        await eventually(lambda: not any(slot.preparing for slot in engine.slots.values()))
+    assert displays() == []
+    clock.at(9)
+    await engine.tick()
+    assert (last_display().result, last_display().kind) == ("pulado", "noticia")
+    assert "nenhuma notícia publicada" in last_display().reason
+
+
+async def test_noticia_que_aparece_dentro_do_prazo_ainda_entra(engine, clock):
+    configure(noticia_ativa=True)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    clock.at(2)
+    await engine.tick()
+    await eventually(lambda: any(slot.reason for slot in engine.slots.values()))
+    add_news("Chegou agora")
+    clock.at(4)
+    await engine.tick()
+    await eventually(lambda: any(slot.prepared for slot in engine.slots.values()))
+    await engine.tick()
+    await finished(engine)
+    assert displays() == [("noticia", "CHEGOU AGORA", "exibido")]
+
+
+async def test_noticia_bloqueada_depois_de_preparada_nao_entra(engine, clock):
+    configure(noticia_ativa=True)
+    blocked = add_news("Bloqueada")
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    clock.at(1.6)
+    await engine.tick()
+    await eventually(lambda: any(slot.prepared for slot in engine.slots.values()))
+    with db_session() as session:
+        session.get(NewsItem, blocked).blocked = True
+    clock.at(2)
+    await engine.tick()
+    await eventually(lambda: not any(slot.preparing for slot in engine.slots.values()))
+    assert not engine.busy and displays() == []
+
+
+async def test_fora_da_camera_espera_e_entra_quando_volta(engine, services, sim, simulator, clock):
+    configure(noticia_ativa=True, retomar_pausa_manual_min=0)
+    add_news()
+    simulator.run(lambda: sim.cut(sim.add_scene("VINHETA").uuid))
+    await eventually(lambda: services.obs.state.program.name == "VINHETA")
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    clock.at(1.6)
+    await engine.tick()
+    await eventually(lambda: any(slot.prepared for slot in engine.slots.values()))
+    clock.at(2)
+    await engine.tick()
+    assert not engine.busy
+    await services.switcher.cut(services.obs.state.scene_by_name("CAM FRENTE"), TransitionConfig(tipo="cut"))
+    clock.at(3)
+    await engine.tick()
+    await finished(engine)
+    assert displays()[-1][2] == "exibido"
+
+
+async def test_horario_que_passou_antes_de_ligar_nao_dispara(engine, clock):
+    configure(noticia_ativa=True)
+    add_news()
+    clock.at(2.5)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    await engine.tick()
+    clock.at(9.5)
+    await engine.tick()
+    assert displays() == [] and not engine.slots
+
+
+async def test_defeito_no_ar_deixa_o_proximo_tentar_no_mesmo_bloco(engine, sim, clock, monkeypatch, add_video):
+    configure(patrocinador_ativo=True)
+    add_video("Trava No Ar", 0.8)
+    add_video("Bom", 0.8)
+    load, seen = content.media.load, []
+
+    async def first_breaks(obs, source, path):
+        seconds = await load(obs, source, path)
+        if not seen:
+            sim.videos[str(path)] = None
+        seen.append(path)
+        return seconds
+
+    monkeypatch.setattr(content.media, "load", first_breaks)
+    monkeypatch.setattr("app.automation.airing.VIDEO_START_S", 0.3)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    for minutes in (7, 8):
+        clock.at(minutes)
+        await engine.tick()
+        await finished(engine)
+    assert displays() == [("patrocinador", "Trava No Ar", "falhou"), ("patrocinador", "Bom", "exibido")]
+
+
+async def test_pausa_volta_sozinha_depois_de_minutos_sem_mexida(engine, services, sim, simulator, clock):
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await eventually(lambda: engine.mode == Mode.PAUSADO_MANUAL)
+    assert engine.status()["retomada_automatica"] == "14:05"
+    clock.at(4)
+    simulator.run(lambda: sim.cut(sim.scene("CAM FRENTE").uuid))  # cada mexida recomeça a contagem
+    await eventually(lambda: engine.status()["retomada_automatica"] == "14:09")
+    clock.at(8.9)
+    await engine.tick()
+    assert engine.mode == Mode.PAUSADO_MANUAL
+    clock.at(9)
+    await engine.tick()
+    assert engine.mode == Mode.LIGADO
+    assert "retomada_automatica" in actions()
+
+
+async def test_o_que_venceu_durante_a_pausa(engine, services, sim, simulator, clock):
+    """Se ainda está no prazo, entra na volta; se perdeu o prazo, fica anotado que foi por causa da pausa."""
+    configure(noticia_ativa=True, retomar_pausa_manual_min=5)
+    add_news()
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    clock.at(1)
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await eventually(lambda: engine.mode == Mode.PAUSADO_MANUAL)
+    clock.at(6)
+    await engine.tick()
+    await eventually(lambda: any(slot.prepared for slot in engine.slots.values()))
+    await engine.tick()
+    await finished(engine)
+    assert displays() == [("noticia", "NOVA PONTE É INAUGURADA", "exibido")]
+    clock.at(11)
+    simulator.run(lambda: sim.cut(sim.scene("CAM FRENTE").uuid))
+    await eventually(lambda: engine.mode == Mode.PAUSADO_MANUAL)
+    clock.at(19.5)
+    await engine.tick()
+    assert (last_display().result, last_display().reason) == ("pulado", "a automação estava pausada por mexida manual")
+
+
+async def test_ligado_ou_desligado_fica_guardado(engine, services, env):
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    await services.stop()
+    for resume, mode in ((False, Mode.DESLIGADO), (True, Mode.LIGADO)):
+        settings_store.set_raw(settings_store.KEY_ENGINE_STATE, {"mode": "LIGADO"})
+        configure(retomar_apos_reinicio=resume)
+        again = Services(env, news_transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
+        await again.start()
+        assert again.engine.mode == mode
+        await again.stop()

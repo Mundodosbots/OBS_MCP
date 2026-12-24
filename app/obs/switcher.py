@@ -16,7 +16,7 @@ from typing import Any
 from app.obs.client import ObsError, ObsOffline, ObsRequestError
 from app.obs.items import shown_sources
 from app.obs.service import ObsService
-from app.obs.state import Scene
+from app.obs.state import ObsState, Scene
 from app.settings_store import TransitionConfig
 
 log = logging.getLogger(__name__)
@@ -44,8 +44,15 @@ class OperatorSetup:
 
 @dataclass(frozen=True)
 class CutResult:
-    before: Scene | None  # o que estava no ar no instante do corte
+    before: Scene  # o que estava no ar no instante do corte
     at: float  # relógio do asyncio na hora do corte
+
+
+class OperatorTookOver(Exception):
+    """Alguém pôs outra cena no ar: o sistema não corta por cima."""
+
+    def __init__(self, scene: Scene | None) -> None:
+        super().__init__(f"a cena no ar passou para '{scene.name if scene else '—'}'")
 
 
 Remember = Callable[[OperatorSetup | None], None]
@@ -57,54 +64,67 @@ class Switcher:
         self._lock = asyncio.Lock()
         self._running: set[asyncio.Task] = set()
 
-    async def cut(self, scene: Scene, transition: TransitionConfig | None, *, give_back_preview: bool = False,
-                  remember: Remember | None = None) -> CutResult:
+    async def cut(self, scene: Scene, transition: TransitionConfig | None, *, only_from: Scene | None = None,
+                  give_back_preview: bool = False, remember: Remember | None = None) -> CutResult:
         """Põe a cena no ar e volta quando a transição termina e tudo do operador foi devolvido.
 
-        `transition=None` usa a que está escolhida no OBS. `remember` recebe o que é do operador antes de cada mudança
-        (e None depois de devolver): guardado em disco, permite consertar depois de uma queda. Se quem pediu for
-        cancelado, a troca termina e devolve tudo assim mesmo.
+        `transition=None` usa a que está escolhida no OBS. `only_from` é a cena que tem de estar no ar para o corte
+        valer; se for outra, levanta OperatorTookOver sem cortar. `remember` recebe o que é do operador antes de cada
+        mudança (e None depois de devolver): guardado em disco, permite consertar depois de uma queda. Se quem pediu
+        for cancelado, a troca termina e devolve tudo assim mesmo.
         """
-        task = asyncio.create_task(self._cut(scene, transition, give_back_preview, remember or (lambda _setup: None)))
+        task = asyncio.create_task(self._cut(scene, transition, only_from, give_back_preview,
+                                             remember or (lambda _setup: None)))
         self._running.add(task)
         task.add_done_callback(self._finished)
         return await asyncio.shield(task)
+
+    async def idle(self) -> None:
+        """Espera terminar a troca que estiver em andamento."""
+        while self._running:
+            await asyncio.wait(set(self._running))
 
     def _finished(self, task: asyncio.Task) -> None:
         self._running.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
             log.info("Troca de cena não terminou: %s", error)
 
-    async def _cut(self, scene: Scene, transition: TransitionConfig | None, give_back_preview: bool,
-                   remember: Remember) -> CutResult:
+    async def _cut(self, scene: Scene, transition: TransitionConfig | None, only_from: Scene | None,
+                   give_back_preview: bool, remember: Remember) -> CutResult:
         loop = asyncio.get_running_loop()
         async with self._lock:
             await self._settled()
-            state = await self.obs.refresh()
-            if not state.connected:
-                raise ObsOffline(state.error)
+            state = await self._read()
             if state.program == scene and not state.studio_mode:
                 return CutResult(scene, loop.time())
             setup = OperatorSetup(preview=state.preview.uuid if state.preview and give_back_preview else "")
-            result = CutResult(state.program, loop.time())
+            before, at = state.program, loop.time()
             try:
                 steps: list[tuple[str, dict[str, Any]]] = [("GetCurrentProgramScene", {})]
                 if transition is not None:
                     await self._choose(scene, transition, setup, state.transition, remember)
                     if transition.tipo == "fade":
                         steps.append(("SetCurrentSceneTransitionDuration", {"transitionDuration": transition.duracao_ms}))
+                if only_from is not None and (program := (await self._read()).program) != only_from:
+                    raise OperatorTookOver(program)
                 self.obs.detector.expect(scene.uuid)
                 ended = self.obs.transition_end
                 replies = await self.obs.batch(*steps, ("SetCurrentProgramScene", {"sceneUuid": scene.uuid}))
                 replies[-1].get()
-                program = replies[0].get()
-                result = CutResult(Scene(program["currentProgramSceneUuid"], program["currentProgramSceneName"]), loop.time())
+                was = replies[0].get()
+                before, at = Scene(was["currentProgramSceneUuid"], was["currentProgramSceneName"]), loop.time()
                 await self._wait(ended, (transition.duration_s if transition else SETTLE_S) + END_MARGIN_S)
                 await self._unfreeze(scene)
             finally:
-                await self.give_back(setup, swapped=(result.before, scene))
+                await self.give_back(setup, swapped=(before, scene))
                 remember(None)
-            return result
+            return CutResult(before, at)
+
+    async def _read(self) -> ObsState:
+        state = await self.obs.refresh()
+        if not state.connected:
+            raise ObsOffline(state.error or "Sem conexão com o OBS.")
+        return state
 
     @staticmethod
     async def _wait(ended: asyncio.Event, timeout_s: float) -> None:
@@ -189,8 +209,8 @@ class Switcher:
         é preciso pedir primeiro a cena que está mesmo na tela e depois a que o operador queria.
         """
         await self._settled()
-        claimed = (await self.obs.refresh()).program
-        if claimed is None or claimed == target or not await self._frozen(target, claimed):
+        claimed = (await self._read()).program
+        if claimed is None or claimed == target or await self.on_screen(claimed, instead_of=target):
             return
         log.warning("O OBS ignorou o corte para '%s' no meio da transição; refazendo", claimed.name)
         self.obs.detector.expect(target.uuid, claimed.uuid)
@@ -199,15 +219,15 @@ class Switcher:
             await self.obs.call("SetCurrentProgramScene", sceneUuid=scene.uuid)
             await self._wait(ended, SETTLE_S)
 
-    async def _frozen(self, target: Scene, claimed: Scene) -> bool:
-        """A imagem do ar ainda é a de `target`, embora o OBS diga que é a de `claimed`?"""
-        ours = {s.source.uuid for s in await shown_sources(self.obs, target.uuid) if s.source.has_video}
-        theirs = {s.source.uuid for s in await shown_sources(self.obs, claimed.uuid) if s.source.has_video}
+    async def on_screen(self, scene: Scene, *, instead_of: Scene) -> bool:
+        """A imagem do ar é mesmo a de `scene`? O nome que o OBS informa pode mentir; as fontes ativas, não."""
+        wanted, other = [{s.source.uuid for s in await shown_sources(self.obs, uuid) if s.source.has_video}
+                         for uuid in (scene.uuid, instead_of.uuid)]
 
         async def any_active(uuids: set[str]) -> bool:
-            if not uuids:
-                return False
             replies = await self.obs.batch(*(("GetSourceActive", {"sourceUuid": uuid}) for uuid in uuids))
             return any(r.ok and r.data["videoActive"] for r in replies)
 
-        return await any_active(ours - theirs) or (bool(theirs - ours) and not await any_active(theirs - ours))
+        if wanted - other and not await any_active(wanted - other):
+            return False
+        return not (other - wanted and await any_active(other - wanted))

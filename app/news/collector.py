@@ -242,6 +242,12 @@ async def prepare_news(media_dir, news_id: int | None = None) -> tuple[PreparedN
     return None, "nenhuma notícia com imagem utilizável (" + "; ".join(reasons) + ")"
 
 
+def is_blocked(news_id: int) -> bool:
+    with db_session() as session:
+        item = session.get(NewsItem, news_id)
+        return item is None or item.blocked
+
+
 def mark_shown(news_id: int) -> None:
     with db_session() as session:
         item = session.get(NewsItem, news_id)

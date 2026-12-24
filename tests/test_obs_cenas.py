@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app import settings_store
@@ -147,7 +149,7 @@ async def test_leva_o_som_uma_vez_so_e_fora_da_tela(obs, simulator):
     sim = simulator.sim
     await prepared(obs, sim)
     source, target = sim.scene("CAM FRENTE").uuid, sim.scene("PATROCINIO CARD").uuid
-    assert {s.name for s in await sound.missing(obs, source, target)} == {"Áudio da mesa", "Webcam da frente"}
+    assert [s.name for s in await sound.missing(obs, source, target)] == ["Áudio da mesa"]  # a webcam está muda
     assert {s.name for s in await sound.carry(obs, source, target)} == {"Áudio da mesa", "Webcam da frente"}
     assert await sound.missing(obs, source, target) == []
     assert await sound.carry(obs, source, target) == []
@@ -201,6 +203,7 @@ async def test_medicao_do_som(obs, simulator):
     check = await sound.measure(obs, 0.3)
     assert check.ok and check.text == "Som no ar: Áudio da mesa (-6 dB)."  # a webcam está silenciada
     simulator.sim.levels["Áudio da mesa"] = 0.0
+    await asyncio.sleep(0.1)  # deixa passar as medidas que já estavam a caminho
     check = await sound.measure(obs, 0.3)
     assert not check.ok and "em silêncio" in check.text
 

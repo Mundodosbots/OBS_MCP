@@ -142,6 +142,7 @@ KEY_ROLES = "papeis"
 KEY_GC = "gc"
 KEY_SYSTEM = "sistema"
 KEY_ENGINE_STATE = "estado_motor"
+KEY_INSERTION = "insercao_no_ar"
 
 
 def get_raw(key: str, default: Any = None) -> Any:

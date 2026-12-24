@@ -33,9 +33,10 @@ async def audible(obs: ObsService, scene_uuid: str, *, off_screen: bool = True) 
 
 
 async def missing(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]:
-    """Fontes com som da primeira cena que se calariam na segunda."""
+    """Fontes que estão soando na primeira cena e se calariam na segunda. As mudas não fazem falta."""
     needed, present = await audible(obs, from_uuid), await audible(obs, to_uuid)
-    return [source for uuid, source in needed.items() if uuid not in present]
+    absent = [source for uuid, source in needed.items() if uuid not in present]
+    return [s for s in absent if not (await obs.call("GetInputMute", inputUuid=s.uuid))["inputMuted"]]
 
 
 async def carry(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]:

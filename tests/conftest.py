@@ -6,7 +6,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from PIL import Image
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SENHA_OBS = "senha-do-obs-simulado"
@@ -73,6 +75,42 @@ async def obs(sim_env):
     await eventually(lambda: service.state.connected)
     yield service
     await service.stop()
+
+
+@pytest.fixture
+async def services(sim_env, env, monkeypatch):
+    """O sistema inteiro (menos o painel) ligado ao OBS de mentira, com câmeras escolhidas, cenas prontas e sem internet."""
+    from app import settings_store
+    from app.news import collector
+    from app.obs import scenes
+    from app.services import Services
+    from app.settings_store import CameraRole, ObsRef, RolesConfig
+
+    async def photo(_url: str, dest: Path) -> Path:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (64, 36), "navy").save(dest)
+        return dest
+
+    monkeypatch.setattr(collector, "download_to_jpeg", photo)
+    settings_store.save(settings_store.KEY_ROLES, RolesConfig(
+        cameras=[CameraRole(nome="CAM FRENTE"), CameraRole(nome="CAM LADO")], camera_padrao=ObsRef(nome="CAM FRENTE")))
+    quick = {"tipo": "fade", "duracao_ms": 60}
+    configure(noticia_ativa=False, patrocinador_ativo=False, transicao_entrada=quick, transicao_saida=quick)
+    running = Services(env, news_transport=httpx.MockTransport(lambda _request: httpx.Response(503)))
+    await running.start()
+    await eventually(lambda: running.obs.state.connected)
+    await scenes.prepare(running.obs)
+    await running.obs.refresh()
+    yield running
+    await running.stop()
+
+
+def configure(**changes: Any) -> None:
+    """Muda só estes campos da configuração da automação."""
+    from app import settings_store
+
+    cfg = settings_store.automation().model_dump() | changes
+    settings_store.save(settings_store.KEY_AUTOMATION, settings_store.AutomationConfig.model_validate(cfg))
 
 
 async def eventually(check: Callable[[], Any | Awaitable[Any]], timeout_s: float = 10.0) -> Any:
