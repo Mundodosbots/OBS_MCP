@@ -18,10 +18,12 @@ WAITING = "Conecte o OBS primeiro."
 
 @dataclass(frozen=True)
 class Action:
-    """Botão que resolve o item: um formulário (`fields`) ou, com `link`, só o caminho para a tela certa."""
+    """Botão que resolve o item: um formulário (`fields`) ou, com `link`, só o caminho para a tela certa. Só aparece para
+    quem tem a permissão `needs`."""
 
     label: str
     url: str
+    needs: str = "automacao_config"
     link: bool = False
     fields: dict[str, str] = field(default_factory=dict)
 
@@ -39,7 +41,8 @@ async def list_steps(services: Services) -> list[Step]:
     connected = Step("OBS conectado", state.connected, "Tudo certo." if state.connected else (
         f"{state.error} No OBS, em Ferramentas > Configurações do servidor WebSocket, marque 'Ativar servidor WebSocket'; "
         "a porta e a senha ficam no botão 'Mostrar informações de conexão'."),
-        [] if state.connected else [Action("Digitar porta e senha", "/sistema", link=True)])
+        [] if state.connected else [Action("Ler do OBS deste PC", "/sistema/obs/deste-pc?de=inicio", "sistema"),
+                                    Action("Digitar porta e senha", "/sistema", "sistema", link=True)])
     obs_steps = (_cameras, _scenes, _gc, _sound)
     titles = ("Câmeras escolhidas", "Cenas do sistema criadas no OBS", "GC em cima das câmeras", "Som da rádio")
     steps = [connected]
@@ -52,7 +55,7 @@ async def list_steps(services: Services) -> list[Step]:
     active = sponsors.list_sponsors(active_only=True)
     steps.append(Step("Patrocinador cadastrado", bool(active),
                       f"{len(active)} no rodízio." if active else "Sem patrocinador, só as notícias entram.",
-                      [] if active else [Action("Cadastrar", "/patrocinadores/novo", link=True)]))
+                      [] if active else [Action("Cadastrar", "/patrocinadores/novo", "patrocinadores", link=True)]))
     on = services.engine.display_state() != "DESLIGADO"
     steps.append(Step("Modo automático ligado", on, "Tudo certo." if on else "Quando o resto estiver pronto, use o botão LIGAR."))
     return steps
@@ -89,14 +92,15 @@ async def _gc(services: Services) -> Result:
     if not without:
         return True, "Letreiro, relógio e cartão aparecem em todas.", []
     return False, f"Falta em: {', '.join(without)}. É o letreiro de notícias, o relógio e o cartão do programa.", [
-        Action("Colocar o GC nas câmeras", "/gc/colocar?de=inicio")]
+        Action("Colocar o GC nas câmeras", "/gc/colocar?de=inicio", "gc")]
 
 
 async def _sound(services: Services) -> Result:
     measured = settings_store.get_raw(KEY_SOUND_CHECK) or {"ok": False, "texto": "Com a rádio tocando, meça o som."}
     silent = await control.silent_cameras(services)
-    actions = [Action(f"Levar o som para {camera}", "/controle/levar-som?de=inicio", fields={"cena": camera}) for camera in silent]
+    actions = [Action(f"Levar o som para {camera}", "/controle/levar-som?de=inicio", "audio", fields={"cena": camera})
+               for camera in silent]
     text = measured["texto"]
     if silent:
         text += " Ficariam mudas: " + "; ".join(f"{camera} (sem {', '.join(names)})" for camera, names in silent.items()) + "."
-    return measured["ok"] and not silent, text, [*actions, Action("Medir agora", "/controle/medir-som?de=inicio")]
+    return measured["ok"] and not silent, text, [*actions, Action("Medir agora", "/controle/medir-som?de=inicio", "ver_estado")]

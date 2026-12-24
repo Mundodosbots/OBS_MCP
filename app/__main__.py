@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import getpass
 import sys
 import threading
@@ -18,6 +19,8 @@ from app.backup import BackupError, upgrade_database
 from app.config import get_settings
 from app.db.models import LoginAttempt, User
 from app.db.session import db_session, init_engine
+from app.obs import local
+from app.obs.client import ObsError
 from app.restore import restore
 
 SHUTDOWN_S = 5  # espera por conexões abertas; depois disso o modo automático devolve a câmera
@@ -69,6 +72,12 @@ def serve(args: argparse.Namespace) -> None:
 def migrate(_args: argparse.Namespace) -> None:
     _open_database()
     print("Banco pronto:", get_settings().effective_database_url)
+
+
+def connect_obs(_args: argparse.Namespace) -> None:
+    _open_database()
+    problem = asyncio.run(local.adopt())
+    print("Porta e senha lidas do OBS deste PC.", f"Falta ele responder: {problem}" if problem else "O OBS respondeu.")
 
 
 def restore_copy(args: argparse.Namespace) -> None:
@@ -130,6 +139,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("migrar", help="cria ou atualiza o banco, guardando antes uma cópia dele")
     p.set_defaults(func=migrate)
 
+    p = commands.add_parser("conectar-obs", help="usa a porta e a senha que o OBS deste PC guardou, sem mostrar a senha")
+    p.set_defaults(func=connect_obs)
+
     p = commands.add_parser("restaurar", help="volta o banco e as mídias de uma cópia de segurança, com o serviço parado")
     p.add_argument("origem", nargs="?", default="",
                    help="pasta da cópia, ou um arquivo da pasta 'banco' (sem isto, a cópia mais nova deste PC)")
@@ -156,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         args.func(args)
-    except (BackupError, UserError) as exc:
+    except (BackupError, ObsError, UserError) as exc:
         print("Não deu certo:", exc, file=sys.stderr)
         return 1
     except KeyboardInterrupt:

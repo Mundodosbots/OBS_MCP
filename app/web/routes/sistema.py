@@ -14,11 +14,12 @@ from app.auth.oauth import service as oauth
 from app.auth.permissions import Principal
 from app.db.models import OAuthClient
 from app.db.session import db_session
+from app.obs import local
 from app.services import get_services
 from app.timeutil import local_tz
 from app.urls import configured_public_url, mcp_resource
 from app.web.actions import run_action
-from app.web.deps import fragment, render, require
+from app.web.deps import back_to, fragment, render, require
 
 router = APIRouter()
 
@@ -67,6 +68,17 @@ async def system_obs(request: Request, principal: Principal = Depends(ALLOWED)) 
 
     return await run_action(request, principal, "configurar_obs", work, back="/sistema",
                             audit_args={"campos": "endereço, porta e senha do OBS"})
+
+
+@router.post("/sistema/obs/deste-pc")
+async def system_local_obs(request: Request, principal: Principal = Depends(ALLOWED)) -> Response:
+    async def work(_d: dict[str, str]) -> str:
+        problem, obs = await local.adopt(), get_services().obs
+        await obs.reconfigure()
+        done = "Porta e senha lidas do OBS deste PC."
+        return f"{done} Conectado ao OBS {obs.version}." if obs.state.connected else f"{done} Falta ele responder: {problem}"
+
+    return await run_action(request, principal, "usar_obs_deste_pc", work, back=back_to(request, "/sistema"))
 
 
 @router.post("/sistema/endereco")

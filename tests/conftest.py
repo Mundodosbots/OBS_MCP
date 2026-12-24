@@ -54,6 +54,7 @@ def env(tmp_path, monkeypatch, ready_database):
     monkeypatch.setenv("OBS_POLL_INTERVAL_S", "0.1")
     for name in ("PUBLIC_URL", "DATABASE_URL", "OBS_PASSWORD"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("app.obs.local.USERS", tmp_path / "Users")  # nunca o OBS de verdade de quem roda os testes
     monkeypatch.setattr("app.obs.service.RETRY_S", 0.05)
     monkeypatch.setattr("app.obs.service.RETRY_AUTH_S", 0.05)
     reset_settings_cache()

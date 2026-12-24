@@ -8,7 +8,7 @@
     <li class="{{ 'done' if passo.done else 'todo' }}">
       <div><b>{{ passo.title }}</b>{% if passo.done %} <span class="sr-only">(pronto)</span>{% endif %}<br><span class="muted">{{ passo.text }}</span></div>
       <div class="actions">
-        {% for a in passo.actions %}
+        {% for a in passo.actions if principal.has(a.needs) %}
         {% if a.link %}<a class="btn small" href="{{ a.url }}">{{ a.label }}</a>{% else %}{{ ui.acao(a.url, a.label, 'small', campos=a.fields) }}{% endif %}
         {% endfor %}
       </div>

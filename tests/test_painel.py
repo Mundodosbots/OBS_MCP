@@ -18,6 +18,7 @@ from app.db.models import AuditLog, DisplayLog, NewsItem, PersonalToken, User
 from app.db.session import db_session
 from app.main import MAX_BODY
 from app.obs import scenes
+from app.obs.state import ObsState
 from app.sponsors import service as sponsors
 from app.timeutil import now_local, now_utc
 from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema
@@ -294,6 +295,17 @@ def test_escolher_cameras(panel):
 
 
 # ----------------------------------------------------------- primeiros passos
+def test_primeiros_passos_so_oferecem_o_que_a_pessoa_pode_fazer(app_client):
+    make_user("joana", "operador", ["ver_estado", "automacao_config"])
+    login(app_client, "joana")
+    page = app_client.get("/painel/primeiros-passos").text
+    assert "Medir agora" in page and "Escolher" in page and "/patrocinadores/novo" not in page
+    app_client.portal.call(app_client.services.obs.stop)
+    app_client.portal.call(app_client.services.obs._publish, ObsState(error="O OBS está fechado."))
+    page = app_client.get("/painel/primeiros-passos").text
+    assert "O OBS está fechado." in page and "/sistema" not in page
+
+
 def test_primeiros_passos_do_comeco_ao_fim(panel):
     def steps() -> dict[str, bool]:
         page = BeautifulSoup(panel.get("/painel/primeiros-passos").text, "html.parser")
