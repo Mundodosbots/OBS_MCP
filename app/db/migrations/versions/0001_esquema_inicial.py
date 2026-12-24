@@ -119,7 +119,6 @@ def upgrade() -> None:
     sa.Column('grant_types', sa.JSON(), nullable=False),
     sa.Column('token_endpoint_auth_method', sa.String(length=40), nullable=False),
     sa.Column('scope', sa.String(length=200), nullable=False),
-    sa.Column('raw_metadata', sa.JSON(), nullable=False),
     sa.Column('created_at', app.db.base.UTCDateTime(), nullable=False),
     sa.Column('last_used_at', app.db.base.UTCDateTime(), nullable=True),
     sa.PrimaryKeyConstraint('id', name=op.f('pk_oauth_clients'))

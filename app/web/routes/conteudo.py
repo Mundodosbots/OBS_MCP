@@ -202,21 +202,24 @@ async def sponsor_upload(sponsor_id: int, request: Request, principal: Principal
         form = await read_upload(request, max_bytes=MAX_UPLOAD, max_files=2)
     except BadUpload as exc:
         return redirect(back, erro=str(exc))
-    sent = {name: upload for name in ("material", "logo")
-            if isinstance(upload := form.get(name), UploadFile) and upload.filename}
-
-    async def work(_d: dict[str, str]) -> str:
-        media = get_services().settings.media_dir
-        if not sent:
-            raise ops.OpError("Escolha um arquivo.")
-        if material := sent.get("material"):
-            await sponsors.save_material_file(sponsor_id, material.filename, material.file, media)
-        if logo := sent.get("logo"):
-            await sponsors.save_logo(sponsor_id, logo.filename, logo.file, media)
-        return f"Enviado: {' e '.join(sent)}."
-
-    return await run_action(request, principal, "upload_patrocinador", work, back=back, form=form,
-                            audit_args={"id": sponsor_id, "enviado": list(sent)})
+    if not verify_csrf(request, form):
+        return redirect(back, erro=EXPIRED)
+    done, errors = [], []
+    for name, save in (("material", sponsors.save_material_file), ("logo", sponsors.save_logo)):
+        upload, problem = form.get(name), ""
+        if not isinstance(upload, UploadFile) or not upload.filename:
+            continue
+        try:
+            await save(sponsor_id, upload.filename, upload.file, get_services().settings.media_dir)
+            done.append(name)
+        except sponsors.SponsorError as exc:
+            problem = str(exc)
+            errors.append(f"{name.capitalize()}: {problem}")
+        audit.record(source="painel", action="upload_patrocinador", result="erro" if problem else "ok", principal=principal,
+                     args={"id": sponsor_id, "enviado": name}, detail=problem)
+    if not done and not errors:
+        errors.append("Escolha um arquivo.")
+    return redirect(back, ok=f"Enviado: {' e '.join(done)}." if done else "", erro=" ".join(errors))
 
 
 @router.get("/patrocinadores/{sponsor_id}/logo")

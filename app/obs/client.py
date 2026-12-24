@@ -202,11 +202,6 @@ class ObsClient:
     async def subscribe(self, events: int) -> None:
         await self._send(3, {"eventSubscriptions": events})
 
-    async def closed(self) -> None:
-        """Espera a conexão cair."""
-        if self._reader is not None:
-            await asyncio.wait([self._reader])
-
     @property
     def is_open(self) -> bool:
         return self._reader is not None and not self._reader.done()

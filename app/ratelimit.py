@@ -32,8 +32,8 @@ class RateLimiter:
                 return False
             hits.append(now)
             if len(self._hits) > 5000:
-                for k in [k for k, v in self._hits.items() if not v]:
-                    self._hits.pop(k, None)
+                for k in [k for k, v in self._hits.items() if v[-1] <= now - self.window_s]:
+                    del self._hits[k]
             return True
 
 

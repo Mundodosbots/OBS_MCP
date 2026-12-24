@@ -20,8 +20,8 @@ from app.arts import service as arts
 from app.automation import content
 from app.db.models import AuditLog, Sponsor
 from app.db.session import db_session
-from app.net import DownloadError, fetch_public
-from app.news.images import MAX_DOWNLOAD_BYTES, ImageError, save_as_png
+from app.net import DownloadError
+from app.news.images import ImageError, download
 from app.obs import layouts, policy, resolver, scenes, sound
 from app.obs.client import ObsError
 from app.obs.items import enable_item, read_items, shown_sources
@@ -274,9 +274,9 @@ async def image_file(media_dir: Path, value: str) -> str:
         return str(await asyncio.to_thread(_copy_art, value[5:].strip(), folder, stamp))
     if value.lower().startswith(("http://", "https://")):
         try:
-            return str(await save_as_png(await fetch_public(value, max_bytes=MAX_DOWNLOAD_BYTES), folder / f"{stamp}.png"))
+            return str(await download(value, folder / f"{stamp}.png", "PNG"))
         except (DownloadError, ImageError) as exc:
-            raise ObsError(f"Não consegui baixar a imagem: {exc}") from exc
+            raise ObsError(f"A imagem desse link não serviu. {exc}") from exc
     path = Path(value)
     if path.drive.startswith("\\\\"):  # só de olhar, o Windows entregaria a credencial deste PC ao outro computador
         raise ObsError("A imagem precisa estar neste PC, e não em outro computador da rede.")

@@ -116,6 +116,8 @@ def require(*permissions: str) -> Callable[[Request], Awaitable[Principal]]:
     async def dependency(request: Request) -> Principal:
         principal = await load_principal(request)
         if principal is None:
+            if request.method != "GET":  # botão clicado com a sessão vencida: o endereço dele não é uma página
+                raise LoginRequired
             raise LoginRequired(request.url.path + (f"?{request.url.query}" if request.url.query else ""))
         if permissions and not any(principal.has(p) for p in permissions):
             raise Forbidden(permissions[0])

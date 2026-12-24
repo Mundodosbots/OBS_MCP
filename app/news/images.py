@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from app.backup import reason
 from app.net import fetch_public
 
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
@@ -15,10 +16,10 @@ TARGET_SIZE = (1920, 1080)
 
 
 class ImageError(Exception):
-    pass
+    """Imagem recusada, com o motivo em português."""
 
 
-def _convert(data: bytes, dest: Path, fmt: str, max_size: tuple[int, int]) -> Path:
+def convert(data: bytes, dest: Path, fmt: str, max_size: tuple[int, int] = TARGET_SIZE) -> Path:
     try:
         with Image.open(io.BytesIO(data)) as img:
             img = ImageOps.exif_transpose(img)
@@ -33,25 +34,18 @@ def _convert(data: bytes, dest: Path, fmt: str, max_size: tuple[int, int]) -> Pa
             elif img.mode not in ("RGB", "RGBA"):
                 img = img.convert("RGBA")
             img.thumbnail(max_size, Image.Resampling.LANCZOS)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_suffix(dest.suffix + ".tmp")
-            if fmt == "JPEG":
-                img.save(tmp, "JPEG", quality=88, optimize=True)
-            else:
-                img.save(tmp, "PNG", optimize=True)
-            tmp.replace(dest)
-            return dest
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-        raise ImageError(f"arquivo de imagem inválido: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - o Pillow levanta erros variados com arquivo corrompido
+        raise ImageError("Não reconheci a imagem (arquivo estragado ou formato não aceito).") from exc
+    partial = dest.with_name(dest.name + ".parcial")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        img.save(partial, fmt, optimize=True, **({"quality": 88} if fmt == "JPEG" else {}))
+        return partial.replace(dest)
+    except OSError as exc:
+        raise ImageError(f"Não consegui guardar a imagem: {reason(exc)}.") from exc
+    finally:
+        partial.unlink(missing_ok=True)
 
 
-async def save_as_jpeg(data: bytes, dest: Path, max_size: tuple[int, int] = TARGET_SIZE) -> Path:
-    return await asyncio.to_thread(_convert, data, dest, "JPEG", max_size)
-
-
-async def save_as_png(data: bytes, dest: Path, max_size: tuple[int, int] = TARGET_SIZE) -> Path:
-    return await asyncio.to_thread(_convert, data, dest, "PNG", max_size)
-
-
-async def download_to_jpeg(url: str, dest: Path) -> Path:
-    return await save_as_jpeg(await fetch_public(url, max_bytes=MAX_DOWNLOAD_BYTES), dest)
+async def download(url: str, dest: Path, fmt: str = "JPEG") -> Path:
+    return await asyncio.to_thread(convert, await fetch_public(url, max_bytes=MAX_DOWNLOAD_BYTES), dest, fmt)

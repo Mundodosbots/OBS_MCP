@@ -47,6 +47,10 @@ def _window_choices(state: ObsState) -> list[str]:
     return [s.name for s in state.sources if s.has_video and s.kind not in ("browser_source", "color_source_v3")]
 
 
+def _key(ref: ObsRef) -> str:
+    return ref.uuid or ref.nome
+
+
 @router.get("/automacao")
 async def automation_page(request: Request, _p: Principal = Depends(ALLOWED)) -> Response:
     state, roles, cfg = get_services().obs.state, settings_store.roles(), settings_store.automation()
@@ -55,6 +59,7 @@ async def automation_page(request: Request, _p: Principal = Depends(ALLOWED)) ->
     return render(
         request, "automacao.html", cfg=cfg, roles=roles, state=state, proximos=scheduler.upcoming(now_local(), cfg, count=6),
         cenas=[s for s in state.scenes if s not in own.values()], cameras=chosen, cenas_do_sistema=own,
+        cameras_fora={_key(ref): ref for ref in roles.cameras if resolver.scene_of(state, ref) is None},
         camera_padrao=resolver.default_camera(state, roles), fontes=_window_choices(state), nomes=ROLE_LABELS,
         problemas=resolver.role_problems(state, roles), transicoes=TRANSITION_LABELS,
         ignorados=settings_store.problems(), limites=_limits())
@@ -66,24 +71,25 @@ async def cameras_save(request: Request, principal: Principal = Depends(ALLOWED)
 
     async def work(d: dict[str, str]) -> str:
         state, roles = await get_services().obs.fresh(), settings_store.roles()
+        stored = {_key(ref): ref for ref in roles.cameras}
 
-        def scene_ref(uuid: str) -> dict[str, str]:
-            scene = state.scene_by_uuid(uuid)
+        def camera(key: str) -> CameraRole:
+            scene = state.scene_by_uuid(key)
+            if scene is None and key in stored:  # outra coleção de cenas aberta, por exemplo: continua guardada
+                return stored[key]
             if scene is None:
                 raise ops.OpError("Uma das cenas escolhidas não existe mais no OBS. Confira a lista de novo.")
-            return {"uuid": scene.uuid, "nome": scene.name}
+            name = d.get(f"janela_{key}", "")
+            source = state.source_by_name(name)
+            return CameraRole(uuid=scene.uuid, nome=scene.name, janela=ObsRef(uuid=source.uuid if source else "", nome=name))
 
-        def window(uuid: str) -> ObsRef:
-            source = state.source_by_name(d.get(f"janela_{uuid}", ""))
-            return ObsRef(uuid=source.uuid, nome=source.name) if source else ObsRef()
-
-        roles.cameras = [CameraRole(**scene_ref(uuid), janela=window(uuid)) for uuid in form.getlist("cameras")]
-        if not roles.cameras:
+        chosen, default = [camera(key) for key in form.getlist("cameras")], d.get("camera_padrao", "")
+        if not chosen:
             raise ops.OpError("Marque pelo menos uma câmera.")
-        default = d.get("camera_padrao", "")
-        roles.camera_padrao = ObsRef(**scene_ref(default)) if default else ObsRef()
         if default and default not in form.getlist("cameras"):
-            raise ops.OpError(f"A câmera padrão precisa ser uma das marcadas: marque '{roles.camera_padrao.nome}' também.")
+            raise ops.OpError(f"A câmera padrão precisa ser uma das marcadas: marque '{camera(default).nome}' também.")
+        roles.cameras = chosen
+        roles.camera_padrao = ObsRef(uuid=camera(default).uuid, nome=camera(default).nome) if default else ObsRef()
         settings_store.save(settings_store.KEY_ROLES, roles, changed=("cameras", "camera_padrao"))
         return f"Câmeras salvas: {', '.join(camera.nome for camera in roles.cameras)}."
 

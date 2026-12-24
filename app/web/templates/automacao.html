@@ -46,8 +46,16 @@
         <td><label class="check"><input type="radio" name="camera_padrao" value="{{ cena.uuid }}"{{ ' checked' if cena == camera_padrao }}> <span>padrão</span></label></td>
         <td><select name="janela_{{ cena.uuid }}" aria-label="Imagem de {{ cena.name }} na janelinha da notícia">
           <option value="">descobrir sozinho</option>
+          {% if janela and janela not in fontes %}<option value="{{ janela }}" selected>{{ janela }} (não está no OBS agora)</option>{% endif %}
           {% for nome in fontes %}<option{{ ' selected' if nome == janela }}>{{ nome }}</option>{% endfor %}
         </select></td>
+      </tr>
+      {% endfor %}
+      {% for chave, camera in cameras_fora.items() %}
+      <tr>
+        <td>{{ ui.marcar(camera.nome, 'cameras', true, chave) }}</td>
+        <td><label class="check"><input type="radio" name="camera_padrao" value="{{ chave }}"{{ ' checked' if camera.nome == roles.camera_padrao.nome }}> <span>padrão</span></label></td>
+        <td class="muted"><input type="hidden" name="janela_{{ chave }}" value="{{ camera.janela.nome }}">não está no OBS agora</td>
       </tr>
       {% endfor %}
     </table>

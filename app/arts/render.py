@@ -123,7 +123,6 @@ def render_svg(safe_svg: str) -> bytes:
     return result.stdout
 
 
-FRAMING = ("preencher", "fundo_desfocado", "fundo_cor")
 FOCUS = {"centro": (0.5, 0.5), "topo": (0.5, 0.0), "base": (0.5, 1.0), "esquerda": (0.0, 0.5), "direita": (1.0, 0.5)}
 
 

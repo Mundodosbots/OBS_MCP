@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import math
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from app import backup, settings_store
@@ -34,6 +36,9 @@ def picture(size=(320, 180), color="navy") -> bytes:
     out = io.BytesIO()
     Image.new("RGB", size, color).save(out, "PNG")
     return out.getvalue()
+
+
+PICTURE = picture()
 
 
 def text(html: str) -> str:
@@ -121,13 +126,33 @@ def test_cabecalhos_de_seguranca(panel):
 
 
 def test_pedido_gigante_e_cortado_antes_de_encher_a_memoria(app_client):
-    for path in ("/login", "/oauth/token", "/oauth/register", "/mcp"):
-        assert app_client.post(path, content=b"x" * (MAX_BODY + 1)).status_code == 413, path
+    def hidden_size():  # sem Content-Length
+        yield from (b"&a=" + b"x" * 100_000 for _ in range(MAX_BODY // 100_000 + 1))
+
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    for path in ("/login", "/sair", "/oauth/authorize", "/oauth/token", "/oauth/revoke", "/oauth/register", "/mcp"):
+        assert app_client.post(path, content=b"x" * (MAX_BODY + 1), headers=form).status_code == 413, path
+        # o /mcp confere o token antes de ler o pedido
+        assert app_client.post(path, content=hidden_size(), headers=form).status_code == (401 if path == "/mcp" else 413), path
 
 
-def test_pagina_que_nao_existe(panel):
-    response = panel.get("/nao-existe", headers={"Accept": "text/html"})
-    assert response.status_code == 404 and "não existe" in response.text
+@pytest.mark.parametrize(("path", "status", "expected"), [
+    ("/nao-existe", 404, "não existe"),
+    ("/usuarios/abc", 404, "não existe"),
+    ("/patrocinadores/7/upload", 405, "botões do painel"),
+    ("/noticias", 500, "A automação continua funcionando"),
+])
+def test_pagina_de_erro_em_portugues(panel, monkeypatch, path, status, expected):
+    def breaks(*_args):
+        raise RuntimeError("defeito inesperado")
+
+    monkeypatch.setattr("app.ops.news_list", breaks)
+    monkeypatch.setattr(panel._transport, "raise_server_exceptions", False)
+    response = panel.get(path, headers={"Accept": "text/html"})
+    assert response.status_code == status
+    assert expected in response.text and "Voltar ao início" in response.text
+    assert "defeito inesperado" not in response.text  # o detalhe fica no log
+    assert panel.get(path, headers={"Accept": "application/json"}).json()["detail"]
 
 
 def test_saude_sem_login_nao_conta_nada_de_dentro(app_client, env):
@@ -182,6 +207,17 @@ def test_acao_sem_csrf_e_recusada(panel):
     page = panel.post("/controle/cortar", data={"cena": "CAM LADO"})
     assert "expirado" in page.text
     assert panel.sim.scenes[panel.sim.program].name == "CAM FRENTE"
+    buttons = [route.path for module in PANEL for route in module.router.routes
+               if "POST" in route.methods and not route.path.startswith(("/login", "/sair", "/enviar/"))]
+    assert len(buttons) >= 40
+    for path in buttons:
+        response = panel.post(re.sub(r"\{\w+\}", "7", path), data={"csrf": "x" * 32})
+        assert "expirado" in response.text, path
+
+
+def test_botao_com_a_sessao_vencida_volta_para_uma_pagina(app_client):
+    response = app_client.post("/automacao/ligar", data={"csrf": "x"}, follow_redirects=False)
+    assert response.headers["location"] == "/login?next=/"
 
 
 # ------------------------------------------------------------------ controle
@@ -294,6 +330,23 @@ def test_escolher_cameras(panel):
     assert settings_store.roles() == roles
 
 
+def test_camera_fora_do_obs_naquela_hora_continua_guardada(panel):
+    """Com outra coleção de cenas aberta, salvar uma câmera nova apagava as da coleção de sempre."""
+    front, side = panel.sim.scene("CAM FRENTE").uuid, panel.sim.scene("CAM LADO").uuid
+    assert act(panel, "/automacao/cameras", {"cameras": [front, side], "camera_padrao": side,
+                                             f"janela_{side}": "Webcam do lado"}).startswith("ok")
+    before = settings_store.roles()
+    del panel.sim.scenes[side]
+    panel.portal.call(panel.services.obs.refresh)
+    page = panel.get("/automacao").text
+    assert "CAM LADO" in page and "não está no OBS agora" in page
+    assert act(panel, "/automacao/cameras", form_of(page, "/automacao/cameras")).startswith("ok")
+    assert settings_store.roles() == before
+    form = form_of(page, "/automacao/cameras") | {"cameras": [front], "camera_padrao": front}
+    assert act(panel, "/automacao/cameras", form).startswith("ok")
+    assert [camera.nome for camera in settings_store.roles().cameras] == ["CAM FRENTE"]
+
+
 # ----------------------------------------------------------- primeiros passos
 def test_primeiros_passos_so_oferecem_o_que_a_pessoa_pode_fazer(app_client):
     make_user("joana", "operador", ["ver_estado", "automacao_config"])
@@ -395,6 +448,53 @@ def test_arquivo_de_patrocinador_grande_demais(panel, monkeypatch):
     files = {"material": ("video.mp4", b"x" * 5000, "video/mp4")}
     assert "grande demais" in act(panel, f"/patrocinadores/{sponsor.id}/upload", files=files)
     assert sponsors.get_sponsor(sponsor.id).file_path == ""
+
+
+@pytest.mark.parametrize("field", ["material", "logo"])
+@pytest.mark.parametrize("content", [b"\x00\x00\x00\x18ftypheic" + b"\x00" * 50, picture()[:60] + b"\x00" * 200, b"nada"])
+def test_imagem_estragada_e_recusada_com_explicacao(panel, field, content):
+    """Foto de iPhone renomeada para .jpg, arquivo cortado no meio..."""
+    sponsor = sponsors.create_sponsor({"name": "Ótica Exemplo", "material_type": "card"})
+    notice = act(panel, f"/patrocinadores/{sponsor.id}/upload", files={field: ("foto.jpg", content, "image/jpeg")})
+    assert notice == f"erro: {field.capitalize()}: Não reconheci a imagem (arquivo estragado ou formato não aceito)."
+    sponsor = sponsors.get_sponsor(sponsor.id)
+    assert (sponsor.file_path, sponsor.logo_path) == ("", "")
+    assert [row.result for row in audited("upload_patrocinador")] == ["erro"]
+
+
+def test_o_que_deu_certo_no_envio_fica_mesmo_se_o_outro_falhar(panel):
+    sponsor = sponsors.create_sponsor({"name": "Ótica Exemplo", "material_type": "arquivo"})
+    files = {"material": ("loja.mp4", b"video" * 1000, "video/mp4"), "logo": ("logo.png", b"nada disso", "image/png")}
+    page = panel.post(f"/patrocinadores/{sponsor.id}/upload", data={"csrf": csrf_from(panel.get("/conta").text)}, files=files)
+    assert "Enviado: material." in page.text and "Logo: Não reconheci a imagem" in page.text
+    assert Path(sponsors.get_sponsor(sponsor.id).file_path).read_bytes() == b"video" * 1000
+    assert [row.result for row in audited("upload_patrocinador")] == ["ok", "erro"]
+
+
+@pytest.mark.parametrize("name", ["loja.mp4", "loja.png"])
+def test_disco_cheio_avisa_e_nao_deixa_resto(panel, monkeypatch, env, name):
+    def full(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    sponsor = sponsors.create_sponsor({"name": "Ótica Exemplo", "material_type": "arquivo"})
+    monkeypatch.setattr("shutil.copyfileobj", full)
+    monkeypatch.setattr(Image.Image, "save", full)
+    content = b"video" if name.endswith("mp4") else PICTURE
+    assert "o disco está cheio" in act(panel, f"/patrocinadores/{sponsor.id}/upload", files={"material": (name, content)})
+    assert sponsors.get_sponsor(sponsor.id).file_path == ""
+    assert not [p for p in env.media_dir.rglob("*") if p.is_file()]
+
+
+async def test_patrocinador_excluido_durante_o_envio(env):
+    sponsor = sponsors.create_sponsor({"name": "Ótica Exemplo"})
+
+    class Video(io.BytesIO):
+        def read(self, *args):
+            sponsors.delete_sponsor(sponsor.id)
+            return super().read(*args)
+
+    with pytest.raises(sponsors.SponsorError, match="não encontrado"):
+        await sponsors.save_material_file(sponsor.id, "loja.mp4", Video(b"video"), env.media_dir)
 
 
 def test_patrocinador_que_e_uma_cena_sem_o_som_da_radio(panel):
@@ -546,8 +646,6 @@ def test_quem_edita_nao_tira_sem_querer_o_que_nao_ve(app_client):
 
 
 def test_desativar_derruba_a_sessao(panel):
-    from fastapi.testclient import TestClient
-
     operator = make_user("joana", "operador", ["ver_estado"])
     other = TestClient(panel.app)
     login(other, "joana")
@@ -557,6 +655,27 @@ def test_desativar_derruba_a_sessao(panel):
     del data["ativo"]
     assert act(panel, page, data).startswith("ok")
     assert other.get("/", follow_redirects=False).status_code == 303
+
+
+def test_senha_trocada_por_quem_administra_encerra_as_sessoes(panel):
+    """Trocar a senha de alguém é o jeito de tirar quem entrou com ela."""
+    joana, page = make_user("joana", "operador", ["ver_estado"]), "/usuarios/1"
+    opened = {name: TestClient(panel.app) for name in ("joana", "diretora")}
+    for name, client in opened.items():
+        login(client, name)
+
+    def inside(client) -> bool:
+        return client.get("/conta", follow_redirects=False).status_code == 200
+
+    of_joana = f"/usuarios/{joana}"
+    assert act(panel, of_joana, form_of(panel.get(of_joana).text, of_joana)).startswith("ok")
+    assert inside(opened["joana"])  # sem trocar a senha, ninguém cai
+    form = form_of(panel.get(of_joana).text, of_joana) | {"nova_senha": "outra-senha-456"}
+    assert act(panel, of_joana, form).startswith("ok")
+    assert not inside(opened["joana"]) and inside(opened["diretora"])
+    # a própria senha: caem os outros aparelhos, a sessão de quem trocou continua
+    assert act(panel, page, form_of(panel.get(page).text, page) | {"nova_senha": "outra-senha-456"}).startswith("ok")
+    assert inside(panel) and not inside(opened["diretora"])
 
 
 def test_trocar_a_propria_senha(panel):

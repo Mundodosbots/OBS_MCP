@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.secrets_util import new_token, sha256_hex
@@ -57,9 +56,9 @@ def destroy_session(session: Session, raw: str | None) -> None:
         session.delete(web)
 
 
-def destroy_user_sessions(session: Session, user_id: int) -> None:
-    for web in session.scalars(select(WebSession).where(WebSession.user_id == user_id)):
-        session.delete(web)
+def destroy_user_sessions(session: Session, user_id: int, *, keep: str | None = None) -> None:
+    """Encerra as sessões do usuário. `keep` = cookie da sessão que continua (a de quem está pedindo)."""
+    session.query(WebSession).filter(WebSession.user_id == user_id, WebSession.id != sha256_hex(keep or "")).delete()
 
 
 def purge_expired(session: Session) -> None:

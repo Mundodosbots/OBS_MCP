@@ -81,7 +81,6 @@ class OAuthClient(Base):
     grant_types: Mapped[list[str]] = mapped_column(JSON, default=list)
     token_endpoint_auth_method: Mapped[str] = mapped_column(String(40), default="none")
     scope: Mapped[str] = mapped_column(String(200), default="")
-    raw_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 

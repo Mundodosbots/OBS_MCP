@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import io
 import logging
+import re
 import secrets
 import time
 from datetime import timedelta
@@ -304,11 +305,11 @@ def view_link(art_id: int) -> str:
 
 
 def art_from_view_link(code: str) -> Art | None:
-    parts = code.split("-")
-    if len(parts) != 3 or not (parts[0].isascii() and parts[0].isdigit() and parts[1].isascii() and parts[1].isdigit()):
+    match = re.fullmatch(r"([0-9]{1,12})-([0-9]{1,12})-([^-]+)", code)
+    if match is None:
         return None
-    art_id, expires = int(parts[0]), int(parts[1])
-    if expires < time.time() or not safe_equals(parts[2], _view_signature(art_id, expires)):
+    art_id, expires = int(match[1]), int(match[2])
+    if expires < time.time() or not safe_equals(match[3], _view_signature(art_id, expires)):
         return None
     try:
         return get_art(art_id)

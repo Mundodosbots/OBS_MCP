@@ -154,10 +154,12 @@ async def user_update(user_id: int, request: Request, principal: Principal = Dep
                 kept = set(user.permissions or []) - grantable(principal)
                 changes = {"role": str(form.get("papel") or user.role), "active": form.get("ativo") == "1",
                            "permissions": sorted(kept.union(_permissions(form)))}
+            password = str(form.get("nova_senha", "")) or None
             users.update_user(session, actor=principal, user=user, display_name=str(form.get("nome", user.display_name)),
-                              new_password=str(form.get("nova_senha", "")) or None, **changes)
-            if not user.active:
-                sessions.destroy_user_sessions(session, user.id)
+                              new_password=password, **changes)
+            if password or not user.active:  # quem entrou com a senha antiga cai; a sessão de quem está trocando, não
+                own = request.cookies.get(sessions.COOKIE_NAME) if user.id == principal.user_id else None
+                sessions.destroy_user_sessions(session, user.id, keep=own)
             return f"Usuário '{user.username}' salvo."
 
     return await run_action(request, principal, "editar_usuario", lambda _d: run_in_threadpool(update),
@@ -241,7 +243,8 @@ async def connection_revoke(request: Request, principal: Principal = Depends(TOK
             owner = session.scalar(select(User).where(User.username == username))
             if owner is None:
                 raise ops.OpError("Usuário não encontrado.")
-            oauth.revoke_user_grants(session, owner.id, d.get("client_id", ""))
+            if not oauth.revoke_user_grants(session, owner.id, d.get("client_id", "")):
+                raise ops.OpError("Essa conexão já não estava ativa.")
         return f"Conexão de '{username}' desfeita. Para voltar, é preciso autorizar de novo."
 
     return await run_action(request, principal, "revogar_conexao_oauth", work, back="/tokens")

@@ -112,7 +112,7 @@ def no_internet(monkeypatch) -> httpx.MockTransport:
         Image.new("RGB", (64, 36), "navy").save(dest)
         return dest
 
-    monkeypatch.setattr(collector, "download_to_jpeg", photo)
+    monkeypatch.setattr(collector, "download", photo)
     return httpx.MockTransport(lambda _request: httpx.Response(503))
 
 

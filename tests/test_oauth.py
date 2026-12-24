@@ -11,7 +11,7 @@ import pytest
 
 from app.db.models import OAuthToken
 from app.db.session import db_session
-from tests.conftest import SENHA_TESTE, csrf_from, make_user
+from tests.conftest import SENHA_TESTE, act, csrf_from, login, make_user
 from tests.test_mcp import PENDING, call, rpc, text_of
 
 REDIRECT = "https://claude.ai/api/mcp/auth_callback"
@@ -65,6 +65,13 @@ def exchange(client, client_id: str, code: str, verifier: str):
     return client.post("/oauth/token", data={"grant_type": "authorization_code", "code": code,
                                              "redirect_uri": REDIRECT, "client_id": client_id,
                                              "code_verifier": verifier, "resource": RESOURCE})
+
+
+def connect(client, client_id: str, username: str = "diretora") -> dict:
+    """O caminho inteiro, do login à conexão pronta."""
+    client.cookies.clear()
+    verifier, challenge = pkce()
+    return exchange(client, client_id, get_code(client, client_id, challenge, username), verifier).json()
 
 
 def mcp_list(client, token: str):
@@ -149,6 +156,28 @@ def test_uma_conexao_nao_confirma_pela_outra(app_client, other):
     call(app_client, asked["access_token"], "iniciar_transmissao")
     assert PENDING in text_of(call(app_client, answered["access_token"], "iniciar_transmissao", {"confirmado": True}))
     assert not app_client.sim.streaming
+
+
+def test_desligar_pelo_painel_vale_so_para_aquela_conexao(app_client):
+    make_user("diretora", "superadmin")
+    make_user("joana", "admin")
+    make_user("pedro", "admin")
+    client_id = register(app_client)["client_id"]
+    tokens = {name: connect(app_client, client_id, name)["access_token"] for name in ("diretora", "joana", "pedro")}
+
+    def connected() -> set[str]:
+        return {name for name, token in tokens.items() if mcp_list(app_client, token).status_code == 200}
+
+    app_client.cookies.clear()
+    login(app_client, "diretora")
+    assert act(app_client, "/tokens/oauth/revogar", {"client_id": client_id, "usuario": "joana"}).startswith("ok")
+    assert connected() == {"diretora", "pedro"}
+    assert "não estava ativa" in act(app_client, "/tokens/oauth/revogar", {"client_id": client_id, "usuario": "joana"})
+    assert "não estava ativa" in act(app_client, "/tokens/oauth/revogar", {"client_id": ""})
+    app_client.cookies.clear()  # quem não é superadmin só mexe na própria conexão
+    login(app_client, "pedro")
+    assert act(app_client, "/tokens/oauth/revogar", {"client_id": client_id, "usuario": "diretora"}).startswith("erro")
+    assert connected() == {"diretora", "pedro"}
 
 
 def test_codigo_reutilizado_revoga_tokens(app_client):

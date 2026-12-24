@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -157,16 +158,33 @@ def create_app(settings: Settings | None = None, *, news_transport: httpx.AsyncB
         return render(request, "erro.html", status_code=403, titulo="Sem permissão",
                       mensagem=f"Seu usuário não tem a permissão necessária: {PERMISSIONS[exc.permission]}.")
 
+    def _wants_page(request: Request) -> bool:
+        return "text/html" in request.headers.get("accept", "") and not request.url.path.startswith(CORS_PREFIXES)
+
     @app.exception_handler(HTTPException)
     async def _http_error(request: Request, exc: HTTPException) -> Response:
-        if "text/html" not in request.headers.get("accept", "") or request.url.path.startswith(CORS_PREFIXES):
+        if not _wants_page(request):
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
         await load_principal(request)
-        if exc.status_code == 404:
-            title, message = "Página não encontrada", "O endereço pedido não existe."
-        else:
-            title, message = "Não deu certo", str(exc.detail)
+        title, message = {
+            404: ("Página não encontrada", "O endereço pedido não existe."),
+            405: ("Página não encontrada", "Este endereço só funciona pelos botões do painel."),
+        }.get(exc.status_code, ("Não deu certo", str(exc.detail)))
         return render(request, "erro.html", status_code=exc.status_code, titulo=title, mensagem=message)
+
+    @app.exception_handler(RequestValidationError)
+    async def _bad_address(request: Request, _exc: RequestValidationError) -> Response:
+        """Letra no lugar do número, como /usuarios/abc: para quem digitou, a página não existe."""
+        return await _http_error(request, HTTPException(404))
+
+    @app.exception_handler(Exception)
+    async def _unexpected(request: Request, _exc: Exception) -> Response:
+        """Defeito nosso. O servidor grava o detalhe no log depois desta resposta."""
+        if not _wants_page(request):
+            return JSONResponse({"detail": "Erro interno."}, status_code=500)
+        return render(request, "erro.html", status_code=500, titulo="Algo deu errado", mensagem=(
+            "O sistema encontrou um erro nesta página. A automação continua funcionando. Tente de novo; se acontecer outra "
+            "vez, avise quem cuida do sistema: o detalhe está no log."))
 
     # O último adicionado é o mais externo.
     app.add_middleware(PathCORSMiddleware)

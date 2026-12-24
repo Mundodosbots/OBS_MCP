@@ -14,7 +14,7 @@ from app import settings_store
 from app.db.models import NewsItem
 from app.db.session import db_session
 from app.net import USER_AGENT, DownloadError, fetch_public
-from app.news.images import download_to_jpeg
+from app.news.images import download
 from app.news.parser import FeedEntry, extract_og_image, fold, normalize_title, parse_feed
 from app.timeutil import now_local, now_utc, to_local
 
@@ -232,7 +232,7 @@ async def prepare_news(media_dir, news_id: int | None = None) -> tuple[PreparedN
                 dest = media_dir / "noticias" / f"noticia_{item.id}_{stamp}.jpg"
                 if url:
                     try:
-                        await download_to_jpeg(url, dest)
+                        await download(url, dest)
                         return PreparedNews(item.id, title, str(dest), now_utc()), ""
                     except Exception as exc:  # noqa: BLE001
                         reasons.append(f"'{title[:40]}': {exc}")

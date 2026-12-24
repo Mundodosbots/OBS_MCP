@@ -51,7 +51,10 @@ class OAuthError(Exception):
 def valid_redirect_uri(uri: str) -> bool:
     if not uri or len(uri) > 2000 or "#" in uri:
         return False
-    parts = urlsplit(uri)
+    try:
+        parts = urlsplit(uri)
+    except ValueError:  # endereço malformado, como http://[::1
+        return False
     if parts.scheme == "https" and parts.hostname:
         return True
     return parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")
@@ -72,14 +75,17 @@ def register_client(session: Session, metadata: dict[str, Any]) -> tuple[OAuthCl
     if method not in SUPPORTED_AUTH_METHODS:
         raise OAuthError("invalid_client_metadata", f"token_endpoint_auth_method não suportado: {method}")
     grant_types = metadata.get("grant_types") or ["authorization_code"]
-    if not isinstance(grant_types, list) or not set(grant_types) <= {"authorization_code", "refresh_token"}:
+    if not isinstance(grant_types, list) or any(g not in ("authorization_code", "refresh_token") for g in grant_types):
         raise OAuthError("invalid_client_metadata", "grant_types suportados: authorization_code, refresh_token")
     response_types = metadata.get("response_types") or ["code"]
     if response_types != ["code"]:
         raise OAuthError("invalid_client_metadata", "response_types suportado: code")
-    total = session.scalar(select(func.count()).select_from(OAuthClient)) or 0
-    if total >= MAX_CLIENTS:
-        raise OAuthError("invalid_client_metadata", "limite de clientes registrados atingido", 400)
+    if not _has_room(session):
+        # O registro é público: quem se registrou e nunca conectou não pode tomar o lugar de quem vai conectar.
+        session.query(OAuthClient).filter(OAuthClient.last_used_at.is_(None),
+                                          OAuthClient.created_at < now_utc() - CODE_TTL).delete()
+        if not _has_room(session):
+            raise OAuthError("invalid_client_metadata", "limite de clientes registrados atingido", 400)
 
     client_id = "obs_cli_" + secrets.token_urlsafe(18)
     secret = None
@@ -96,12 +102,14 @@ def register_client(session: Session, metadata: dict[str, Any]) -> tuple[OAuthCl
         grant_types=sorted(set(grant_types) | {"authorization_code"}),
         token_endpoint_auth_method=method,
         scope=SCOPE,
-        raw_metadata={k: v for k, v in metadata.items() if k in (
-            "client_name", "client_uri", "logo_uri", "software_id", "software_version", "contacts")},
     )
     session.add(client)
     session.flush()
     return client, secret
+
+
+def _has_room(session: Session) -> bool:
+    return (session.scalar(select(func.count()).select_from(OAuthClient)) or 0) < MAX_CLIENTS
 
 
 def client_registration_response(client: OAuthClient, secret: str | None) -> dict[str, Any]:
@@ -135,7 +143,6 @@ def authenticate_client(session: Session, client_id: str | None, client_secret: 
     if client.client_secret_hash:
         if not client_secret or not safe_equals(sha256_hex(client_secret), client.client_secret_hash):
             raise OAuthError("invalid_client", "autenticação do cliente falhou", 401)
-    client.last_used_at = now_utc()
     return client
 
 
@@ -214,15 +221,15 @@ def _pkce_ok(verifier: str, challenge: str) -> bool:
     return safe_equals(computed, challenge)
 
 
-def _issue(session: Session, *, client_id: str, user_id: int, scope: str, resource: str,
+def _issue(session: Session, client: OAuthClient, *, user_id: int, scope: str, resource: str,
            family_id: str) -> dict[str, Any]:
     access = new_token(OAUTH_ACCESS_PREFIX, 32)
     refresh = new_token(OAUTH_REFRESH_PREFIX, 32)
-    now = now_utc()
+    now = client.last_used_at = now_utc()
     session.add(
         OAuthToken(
             family_id=family_id,
-            client_id=client_id,
+            client_id=client.client_id,
             user_id=user_id,
             access_hash=sha256_hex(access),
             refresh_hash=sha256_hex(refresh),
@@ -272,8 +279,7 @@ def exchange_code(session: Session, client: OAuthClient, form: dict[str, str]) -
     user = session.get(User, row.user_id)
     if user is None or not user.active:
         raise OAuthError("invalid_grant", "usuário inativo")
-    return _issue(session, client_id=client.client_id, user_id=user.id, scope=row.scope,
-                  resource=row.resource, family_id=family_id)
+    return _issue(session, client, user_id=user.id, scope=row.scope, resource=row.resource, family_id=family_id)
 
 
 def refresh(session: Session, client: OAuthClient, form: dict[str, str]) -> dict[str, Any]:
@@ -295,8 +301,7 @@ def refresh(session: Session, client: OAuthClient, form: dict[str, str]) -> dict
         raise OAuthError("invalid_grant", "usuário inativo")
     row.refresh_used_at = now
     row.revoked_at = now
-    return _issue(session, client_id=client.client_id, user_id=user.id, scope=row.scope, resource=row.resource,
-                  family_id=row.family_id)
+    return _issue(session, client, user_id=user.id, scope=row.scope, resource=row.resource, family_id=row.family_id)
 
 
 def revoke(session: Session, client: OAuthClient | None, token: str) -> None:
@@ -326,16 +331,10 @@ def revoke_client(session: Session, client_id: str) -> None:
         session.delete(client)
 
 
-def revoke_user_grants(session: Session, user_id: int, client_id: str | None = None) -> int:
-    count = 0
-    now = now_utc()
-    query = select(OAuthToken).where(OAuthToken.user_id == user_id, OAuthToken.revoked_at.is_(None))
-    if client_id:
-        query = query.where(OAuthToken.client_id == client_id)
-    for row in session.scalars(query):
-        row.revoked_at = now
-        count += 1
-    return count
+def revoke_user_grants(session: Session, user_id: int, client_id: str) -> int:
+    return session.query(OAuthToken).filter(
+        OAuthToken.user_id == user_id, OAuthToken.client_id == client_id, OAuthToken.revoked_at.is_(None),
+    ).update({OAuthToken.revoked_at: now_utc()})
 
 
 def purge_expired(session: Session) -> None:

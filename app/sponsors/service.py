@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import BinaryIO
 
 from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
 
+from app.backup import reason
 from app.db.models import Sponsor
 from app.db.session import db_session
-from app.news.images import save_as_png
+from app.news.images import TARGET_SIZE, ImageError, convert
 from app.timeutil import now_local, now_utc
 
 VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".mxf", ".m4v", ".webm"}
@@ -55,6 +57,13 @@ def list_sponsors(active_only: bool = False) -> list[Sponsor]:
         if active_only:
             query = query.where(Sponsor.active.is_(True))
         return list(session.scalars(query))
+
+
+def _existing(session: Session, sponsor_id: int) -> Sponsor:
+    sponsor = session.get(Sponsor, sponsor_id)
+    if sponsor is None:
+        raise SponsorError("Patrocinador não encontrado.")
+    return sponsor
 
 
 def get_sponsor(sponsor_id: int) -> Sponsor | None:
@@ -120,9 +129,7 @@ def _forget_failure(sponsor: Sponsor) -> None:
 def try_again(sponsor_id: int) -> Sponsor:
     """Volta para o rodízio agora, sem esperar o tempo de lado acabar."""
     with db_session() as session:
-        sponsor = session.get(Sponsor, sponsor_id)
-        if sponsor is None:
-            raise SponsorError("Patrocinador não encontrado.")
+        sponsor = _existing(session, sponsor_id)
         _forget_failure(sponsor)
         return sponsor
 
@@ -198,9 +205,7 @@ def create_sponsor(data: dict) -> Sponsor:
 
 def update_sponsor(sponsor_id: int, data: dict) -> Sponsor:
     with db_session() as session:
-        sponsor = session.get(Sponsor, sponsor_id)
-        if sponsor is None:
-            raise SponsorError("Patrocinador não encontrado.")
+        sponsor = _existing(session, sponsor_id)
         merged = {
             "name": sponsor.name, "phrase": sponsor.phrase, "phone": sponsor.phone,
             "instagram": sponsor.instagram, "material_type": sponsor.material_type,
@@ -222,9 +227,7 @@ def update_sponsor(sponsor_id: int, data: dict) -> Sponsor:
 
 def set_active(sponsor_id: int, active: bool) -> Sponsor:
     with db_session() as session:
-        sponsor = session.get(Sponsor, sponsor_id)
-        if sponsor is None:
-            raise SponsorError("Patrocinador não encontrado.")
+        sponsor = _existing(session, sponsor_id)
         sponsor.active = active
         _forget_failure(sponsor)
         return sponsor
@@ -237,26 +240,28 @@ def delete_sponsor(sponsor_id: int) -> None:
             session.delete(sponsor)
 
 
-def _read_image(content: BinaryIO) -> bytes:
-    data = content.read(MAX_IMAGE_BYTES + 1)
-    if not data:
-        raise SponsorError("Arquivo vazio.")
-    if len(data) > MAX_IMAGE_BYTES:
-        raise SponsorError(f"Imagem grande demais (máximo {MAX_IMAGE_BYTES // (1024 * 1024)} MB).")
-    return data
-
-
-def _store_video(content: BinaryIO, dest: Path) -> None:
-    """Direto para o disco, sem passar pela memória. O nome final só aparece com o arquivo inteiro."""
+def _store(content: BinaryIO, dest: Path, image_size: tuple[int, int] | None) -> None:
+    """Imagem vira PNG. Vídeo vai direto para o disco, sem passar pela memória, e só ganha o nome quando está inteiro."""
+    if not content.read(1):
+        raise SponsorError("O arquivo está vazio.")
+    content.seek(0)
+    if image_size:
+        data = content.read(MAX_IMAGE_BYTES + 1)
+        if len(data) > MAX_IMAGE_BYTES:
+            raise SponsorError(f"Imagem grande demais (máximo {MAX_IMAGE_BYTES // (1024 * 1024)} MB).")
+        try:
+            convert(data, dest, "PNG", image_size)
+        except ImageError as exc:
+            raise SponsorError(str(exc)) from exc
+        return
     partial = dest.with_name(dest.name + ".parcial")
     try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
         with partial.open("wb") as out:
             shutil.copyfileobj(content, out, 1024 * 1024)
-        if not partial.stat().st_size:
-            raise SponsorError("Arquivo vazio.")
         partial.replace(dest)
     except OSError as exc:
-        raise SponsorError(f"Não consegui guardar o arquivo no disco: {exc.strerror or exc}.") from exc
+        raise SponsorError(f"Não consegui guardar o arquivo: {reason(exc)}.") from exc
     finally:
         partial.unlink(missing_ok=True)
 
@@ -266,39 +271,29 @@ async def save_material_file(sponsor_id: int, filename: str, content: BinaryIO, 
     ext = Path(filename or "").suffix.lower()
     if ext not in VIDEO_EXT | IMAGE_EXT:
         raise SponsorError("Formato não suportado. Envie vídeo (mp4, mov...) ou imagem (png, jpg...).")
-    sponsor = get_sponsor(sponsor_id)
-    if sponsor is None:
-        raise SponsorError("Patrocinador não encontrado.")
-    folder = media_dir / "patrocinadores"
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = now_local().strftime("%Y%m%d%H%M%S")
-    if ext in IMAGE_EXT:
-        dest = folder / f"PAT - {sponsor.slug} {stamp}.png"
-        await save_as_png(await asyncio.to_thread(_read_image, content), dest)
-        kind = "imagem"
-    else:
-        dest = folder / f"PAT - {sponsor.slug} {stamp}{ext}"
-        await asyncio.to_thread(_store_video, content, dest)
-        kind = "video"
+    image, stamp = ext in IMAGE_EXT, now_local().strftime("%Y%m%d%H%M%S")
     with db_session() as session:
-        row = session.get(Sponsor, sponsor_id)
-        row.file_path = str(dest)
-        row.file_kind = kind
-        row.material_type = "arquivo"
-        _forget_failure(row)
-        return row
+        slug = _existing(session, sponsor_id).slug
+    dest = media_dir / "patrocinadores" / f"PAT - {slug} {stamp}{'.png' if image else ext}"
+    await asyncio.to_thread(_store, content, dest, TARGET_SIZE if image else None)
+    with db_session() as session:
+        sponsor = _existing(session, sponsor_id)
+        sponsor.file_path = str(dest)
+        sponsor.file_kind = "imagem" if image else "video"
+        sponsor.material_type = "arquivo"
+        _forget_failure(sponsor)
+        return sponsor
 
 
 async def save_logo(sponsor_id: int, filename: str, content: BinaryIO, media_dir: Path) -> Sponsor:
     ext = Path(filename or "").suffix.lower()
     if ext not in IMAGE_EXT:
         raise SponsorError("O logo precisa ser uma imagem (png, jpg...).")
-    sponsor = get_sponsor(sponsor_id)
-    if sponsor is None:
-        raise SponsorError("Patrocinador não encontrado.")
-    dest = media_dir / "patrocinadores" / "logos" / f"{sponsor.slug}-{now_local().strftime('%Y%m%d%H%M%S')}.png"
-    await save_as_png(await asyncio.to_thread(_read_image, content), dest, max_size=(1200, 1200))
     with db_session() as session:
-        row = session.get(Sponsor, sponsor_id)
-        row.logo_path = str(dest)
-        return row
+        slug = _existing(session, sponsor_id).slug
+    dest = media_dir / "patrocinadores" / "logos" / f"{slug}-{now_local().strftime('%Y%m%d%H%M%S')}.png"
+    await asyncio.to_thread(_store, content, dest, (1200, 1200))
+    with db_session() as session:
+        sponsor = _existing(session, sponsor_id)
+        sponsor.logo_path = str(dest)
+        return sponsor

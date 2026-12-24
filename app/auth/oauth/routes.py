@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import json
 from typing import Any
 from urllib.parse import unquote, urlencode, urlsplit, urlunsplit
 
@@ -66,7 +65,7 @@ async def register(request: Request):
         return _json({"error": "slow_down", "error_description": "muitas requisições"}, 429)
     try:
         body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except (ValueError, RecursionError):  # não é JSON, não é texto ou tem colchetes demais
         return _json({"error": "invalid_client_metadata", "error_description": "corpo JSON inválido"}, 400)
 
     def _register() -> tuple[int, dict[str, Any]]:

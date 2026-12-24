@@ -15,7 +15,7 @@ from app import net
 from app.db.models import NewsItem
 from app.db.session import db_session
 from app.news import collector as news
-from app.news.images import download_to_jpeg
+from app.news import images
 from app.news.parser import extract_og_image, normalize_title, parse_feed
 from app.timeutil import now_utc
 from tests.conftest import configure, fixture_bytes
@@ -172,7 +172,7 @@ def photos(monkeypatch, env) -> Path:
         dest.write_bytes(b"foto")
         return dest
 
-    monkeypatch.setattr(news, "download_to_jpeg", download)
+    monkeypatch.setattr(news, "download", download)
     return env.media_dir
 
 
@@ -205,7 +205,7 @@ async def test_escolher_a_noticia_tem_hora_para_acabar(photos, monkeypatch):
     async def stuck(_url, _dest):
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(news, "download_to_jpeg", stuck)
+    monkeypatch.setattr(news, "download", stuck)
     monkeypatch.setattr(news, "PREPARE_LIMIT_S", 0.05)
     add_news("Foto que nunca chega", 5)
     prepared, reason = await news.prepare_news(photos)
@@ -243,7 +243,7 @@ def test_fotos_antigas_saem_do_disco(env):
 async def test_foto_vem_pelo_download_seguro(tmp_path, monkeypatch):
     """O endereço da foto vem de uma página da internet: não pode abrir a rede interna em nome do servidor."""
     with pytest.raises(net.DownloadError, match="rede interna"):
-        await download_to_jpeg("http://192.168.0.1/foto.jpg", tmp_path / "a.jpg")
+        await images.download("http://192.168.0.1/foto.jpg", tmp_path / "a.jpg")
 
     async def resolve(_host, _port):
         return ["2606:4700::1", "104.16.132.229"]

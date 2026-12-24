@@ -35,8 +35,6 @@ ROLE_LABELS = {
     ROLE_OPERATOR: "Operador",
 }
 
-ROLE_RANK = {ROLE_SUPERADMIN: 3, ROLE_ADMIN: 2, ROLE_OPERATOR: 1}
-
 
 def permissions_for(role: str, granted: list[str] | None) -> frozenset[str]:
     if role == ROLE_SUPERADMIN:

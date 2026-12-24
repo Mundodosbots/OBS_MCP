@@ -107,11 +107,6 @@ def role_of(state: ObsState, roles: RolesConfig, scene: Scene | None) -> str | N
     return "camera" if scene in cameras(state, roles) else None
 
 
-def system_scenes(state: ObsState, roles: RolesConfig) -> list[Scene]:
-    """Cenas do sistema que cobrem a tela: só vão ao ar durante uma inserção."""
-    return [s for s in (system_scene(state, roles, role) for role in ("noticia", "patrocinio", "card")) if s]
-
-
 def sync_roles(state: ObsState) -> None:
     """Guarda uuid e nome atuais: a cena pode ter sido renomeada, ou refeita com o mesmo nome."""
     roles = settings_store.roles()

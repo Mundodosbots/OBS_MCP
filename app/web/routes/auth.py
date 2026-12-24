@@ -12,9 +12,8 @@ from app.audit import log as audit
 from app.auth import sessions, users
 from app.auth.passwords import verify_password
 from app.auth.permissions import Principal
-from app.auth.secrets_util import sha256_hex
 from app.config import get_settings
-from app.db.models import User, WebSession
+from app.db.models import User
 from app.db.session import db_session
 from app.ratelimit import RateLimiter
 from app.web.actions import run_action
@@ -134,8 +133,7 @@ async def change_password(request: Request, principal: Principal = Depends(requi
             if not verify_password(user.password_hash, current):
                 raise ops.OpError("Senha atual incorreta.")
             users.update_user(session, actor=principal, user=user, new_password=new)
-            keep = sha256_hex(request.cookies.get(sessions.COOKIE_NAME, ""))
-            session.query(WebSession).filter(WebSession.user_id == user.id, WebSession.id != keep).delete()
+            sessions.destroy_user_sessions(session, user.id, keep=request.cookies.get(sessions.COOKIE_NAME))
         return "Senha trocada. Em outros aparelhos, será preciso entrar de novo."
 
     return await run_action(request, principal, "trocar_senha", lambda _d: run_in_threadpool(change), back="/conta",
