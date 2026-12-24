@@ -4,6 +4,9 @@ Estados: DESLIGADO → LIGADO → (EXECUTANDO_INSERCAO) → LIGADO
          LIGADO → PAUSADO_MANUAL (alguém trocou a cena no OBS) → volta a LIGADO sozinho depois de
                   `retomar_pausa_manual_min` sem mexida (0 = só quando alguém religar)
          ERRO: uma inserção terminou mal e ainda não deu para voltar para a câmera; continua tentando
+
+ERRO e EXECUTANDO_INSERCAO só aparecem na situação: o modo guardado é sempre um dos três de `Mode`. Depois que o
+serviço reinicia, a automação volta ao modo guardado, se `retomar_apos_reinicio` deixar; senão fica desligada.
 """
 
 from __future__ import annotations
@@ -124,13 +127,31 @@ class AutomationEngine:
 
     # ---------------------------------------------------------------- ciclo
     async def start(self) -> None:
-        saved = settings_store.get_raw(settings_store.KEY_ENGINE_STATE, {})
         self.airing.load()
-        if settings_store.automation().retomar_apos_reinicio and saved.get("mode") == Mode.LIGADO:
-            self.mode, self.activated_at = Mode.LIGADO, self.now()
-            self._event("Modo automático religado depois que o serviço reiniciou")
-        self._persist()
+        self._restore_mode()
         self._loop_task = self._spawn(self._loop(), "automacao")
+
+    def _restore_mode(self) -> None:
+        """Volta ao modo de antes de o serviço reiniciar, se a configuração deixar, e conta o que aconteceu."""
+        saved = settings_store.get_raw(settings_store.KEY_ENGINE_STATE, {}).get("mode")
+        if saved not in (Mode.LIGADO, Mode.PAUSADO_MANUAL):
+            return
+        if settings_store.automation().retomar_apos_reinicio:
+            self.mode = Mode(saved)
+            # `activated_at`: o que venceu antes do reinício não entra, pode já ter ido ao ar.
+            # `paused_at`: a contagem sem mexida recomeça, porque ninguém viu o OBS com o serviço parado.
+            self.activated_at = self.paused_at = self.now()
+        self._persist()
+        if self.mode == Mode.LIGADO:
+            text = "O serviço reiniciou e o modo automático foi religado"
+        elif self.mode == Mode.DESLIGADO:
+            text = "O serviço reiniciou e o modo automático ficou desligado (em Automação dá para fazer ele religar sozinho)"
+        elif at := self.resume_at():
+            text = f"O serviço reiniciou durante a pausa: a automação volta sozinha às {at:%H:%M} se ninguém trocar a cena"
+        else:
+            text = "O serviço reiniciou durante a pausa: a automação só volta quando alguém religar"
+        self._event(text, "info" if self.mode == Mode.LIGADO else "alerta")
+        audit.record(source="automacao", action="modo_apos_reinicio", result="ok", principal=SYSTEM_PRINCIPAL, detail=text)
 
     async def stop(self) -> None:
         """Encerra. Se houver uma inserção no ar, volta para a câmera antes (com prazo)."""

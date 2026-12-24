@@ -649,13 +649,101 @@ async def test_o_que_venceu_durante_a_pausa(engine, services, sim, simulator, cl
     assert (last_display().result, last_display().reason) == ("pulado", "a automação estava pausada por mexida manual")
 
 
-async def test_ligado_ou_desligado_fica_guardado(engine, services, env):
-    engine.turn_on(SYSTEM_PRINCIPAL)
-    await services.stop()
-    for resume, mode in ((False, Mode.DESLIGADO), (True, Mode.LIGADO)):
-        settings_store.set_raw(settings_store.KEY_ENGINE_STATE, {"mode": "LIGADO"})
-        configure(retomar_apos_reinicio=resume)
-        again = Services(env, news_transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
+@pytest.fixture
+async def restart(services, env, engine):
+    """Reinicia o serviço, como o Windows faria, e devolve o motor novo no mesmo relógio."""
+    again = Services(env, news_transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
+
+    async def run(**config):
+        await services.stop()
+        configure(**config)
+        again.engine.now = engine.now
         await again.start()
-        assert again.engine.mode == mode
-        await again.stop()
+        return again.engine
+
+    yield run
+    await again.stop()
+
+
+def last_event(engine) -> str:
+    return engine.status()["eventos_recentes"][0]["texto"]
+
+
+@pytest.mark.parametrize(("resume", "mode", "text"), [
+    (True, Mode.LIGADO, "religado"), (False, Mode.DESLIGADO, "ficou desligado")])
+async def test_reinicio_com_o_modo_ligado(engine, restart, clock, resume, mode, text):
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    again = await restart(retomar_apos_reinicio=resume)
+    assert again.mode == mode
+    assert text in last_event(again)
+    assert "modo_apos_reinicio" in actions()
+
+
+async def test_reinicio_com_o_modo_desligado_nao_tem_o_que_contar(engine, restart, clock):
+    again = await restart(retomar_apos_reinicio=True)
+    assert again.mode == Mode.DESLIGADO
+    assert again.status()["eventos_recentes"] == []
+
+
+async def test_reinicio_durante_a_pausa_volta_sozinho(engine, restart, sim, simulator, clock):
+    configure(noticia_ativa=True, retomar_pausa_manual_min=5)
+    add_news()
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await eventually(lambda: engine.mode == Mode.PAUSADO_MANUAL)
+    clock.at(4)  # faltava 1 minuto: a contagem recomeça com o serviço
+    again = await restart(retomar_apos_reinicio=True)
+    assert again.mode == Mode.PAUSADO_MANUAL
+    assert again.status()["retomada_automatica"] == "14:09"
+    assert "volta sozinha às 14:09" in last_event(again)
+    clock.at(8.9)
+    await again.tick()
+    assert again.mode == Mode.PAUSADO_MANUAL
+    clock.at(9)
+    await again.tick()
+    assert again.mode == Mode.LIGADO
+    # a notícia das 14:02 venceu antes do reinício: pode já ter ido ao ar, então não entra de novo
+    assert not again.busy
+    assert displays() == []
+
+
+async def test_reinicio_durante_a_pausa_sem_volta_automatica(engine, restart, sim, simulator, clock):
+    configure(retomar_pausa_manual_min=0)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await eventually(lambda: engine.mode == Mode.PAUSADO_MANUAL)
+    again = await restart(retomar_apos_reinicio=True)
+    clock.at(59)
+    await again.tick()
+    assert again.mode == Mode.PAUSADO_MANUAL
+    assert again.status()["retomada_automatica"] is None
+    assert "quando alguém religar" in last_event(again)
+
+
+async def test_reinicio_durante_a_pausa_sem_religar_depois_do_reinicio(engine, restart, sim, simulator, clock):
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await eventually(lambda: engine.mode == Mode.PAUSADO_MANUAL)
+    again = await restart(retomar_apos_reinicio=False)
+    assert again.mode == Mode.DESLIGADO
+    assert "ficou desligado" in last_event(again)
+
+
+async def test_reinicio_com_erro_volta_ao_modo_de_antes(engine, restart, services, sim, simulator, clock):
+    """O erro passa sozinho: o que fica guardado é o modo que valia antes dele."""
+    add_news()
+    engine.airing.sleep = Gate()
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    engine.insert_news_now()
+    await on_air(engine)
+    await asyncio.to_thread(simulator.close)
+    await eventually(lambda: not services.obs.state.connected)
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert engine.status()["estado"] == "ERRO"
+    again = await restart(retomar_apos_reinicio=True)
+    assert again.mode == Mode.LIGADO
+    simulator.open()
+    await eventually(lambda: again.airing.mark is None)
+    assert_all_given_back(sim)
+    assert again.status()["estado"] == "LIGADO"
