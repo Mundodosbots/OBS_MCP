@@ -43,6 +43,7 @@ class Mark:
     camera: str  # uuid da cena para onde voltar
     setup: dict[str, Any] | None = None  # o que é do operador e ainda não foi devolvido (OperatorSetup)
     muted: list[str] = field(default_factory=list)
+    preview: str = ""  # uuid da cena que o operador tinha no preview (modo estúdio)
 
 
 class Airing:
@@ -65,6 +66,8 @@ class Airing:
     def _remember(self, setup: OperatorSetup | None) -> None:
         if self.mark is not None:
             self.mark.setup = setup.to_json() if setup else None
+            if setup and setup.preview not in ("", self.mark.target):
+                self.mark.preview = setup.preview
             self._save()
 
     # ---------------------------------------------------------------- inserção
@@ -95,6 +98,7 @@ class Airing:
                                         remember=self._remember)
         if leave.before != scene:
             await self.switcher.cut(leave.before, DRY_CUT)
+        await self._clear_preview(self.mark, swapping=False)
         await self._tidy()
         return leave.at - entry.at
 
@@ -135,16 +139,39 @@ class Airing:
             if mark is None:
                 return None
             await self.switcher.idle()  # o corte que estava no meio termina primeiro
-            state = await self.obs.fresh()
-            back = None
-            if state.program and state.program.uuid == mark.target:
-                back = camera or self._way_back(state, mark)
-                await self.switcher.cut(back, DRY_CUT, give_back_preview=True)
+            back = await self._off_air(mark, camera)
             if mark.setup:
-                swapped = (state.scene_by_uuid(mark.target), state.scene_by_uuid(mark.camera), back)
-                await self.switcher.give_back(OperatorSetup(**mark.setup), swapped=swapped)
+                state = self.obs.state
+                ours = (state.scene_by_uuid(mark.target), state.scene_by_uuid(mark.camera), back)
+                await self.switcher.give_back(OperatorSetup(**mark.setup), ours=ours)
+            swapping, found = back is None, True  # se quem cortou foi outro, o preview ainda pode mudar
+            while found:  # só termina quando não está em lugar nenhum: um clique duplo em Transição a traz de volta ao ar
+                found = await self._clear_preview(mark, swapping=swapping)
+                if again := await self._off_air(mark, camera):
+                    back, found = again, True
+                swapping = False
             await self._tidy()
             return back
+
+    async def _off_air(self, mark: Mark, camera: Scene | None) -> Scene | None:
+        """Se a cena da inserção está no ar, corta para a câmera (e diz qual foi)."""
+        state = await self.obs.fresh()
+        if state.program is None or state.program.uuid != mark.target:
+            return None
+        back = camera or self._way_back(state, mark)
+        await self.switcher.cut(back, DRY_CUT, give_back_preview=True)
+        return back
+
+    async def _clear_preview(self, mark: Mark, *, swapping: bool) -> bool:
+        """Quem corta no modo estúdio deixa no preview a cena que saiu do ar. Se for a da inserção, o próximo clique em
+        Transição poria no ar uma notícia velha: no lugar dela fica o que estaria ali se a inserção não tivesse existido."""
+        def instead(state: ObsState) -> Scene | None:
+            camera = state.scene_by_uuid(mark.camera) or resolver.default_camera(state, settings_store.roles())
+            if camera is not None and camera != state.program:
+                return camera
+            return state.scene_by_uuid(mark.preview) or state.program
+
+        return await self.switcher.clean_preview({mark.target}, instead, swapping=swapping)
 
     @staticmethod
     def _way_back(state: ObsState, mark: Mark) -> Scene:

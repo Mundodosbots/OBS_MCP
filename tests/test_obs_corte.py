@@ -73,6 +73,20 @@ async def test_modo_estudio_devolve_o_preview(obs, sim, simulator, operator):
     await eventually(lambda: sim.preview == frente)
 
 
+async def test_preview_com_a_mesma_cena_que_entra(obs, sim, simulator):
+    """O OBS só joga a cena que saiu no preview depois de avisar o fim: ele parece certo e deixa de estar."""
+    switcher = await _ready(obs)
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    frente, swaps = sim.scene("CAM FRENTE").uuid, []
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    await eventually(lambda: sim.preview == frente)
+    sim.once("CurrentPreviewSceneChanged", lambda: swaps.append(sim.preview))
+    await switcher.cut(scene(obs, "CAM FRENTE"), DRY_CUT, give_back_preview=True)
+    await eventually(lambda: swaps)
+    assert swaps == [sim.scene("ARTE").uuid]
+    await eventually(lambda: sim.preview == frente, 3)
+
+
 async def test_preview_que_o_operador_trocou_no_meio_fica(obs, sim, simulator):
     switcher = await _ready(obs)
     simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))

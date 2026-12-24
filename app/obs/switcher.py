@@ -16,7 +16,7 @@ from typing import Any
 from app.obs.client import ObsError, ObsRequestError
 from app.obs.items import shown_sources
 from app.obs.service import ObsService
-from app.obs.state import Scene
+from app.obs.state import ObsState, Scene
 from app.settings_store import TransitionConfig
 
 log = logging.getLogger(__name__)
@@ -24,7 +24,8 @@ log = logging.getLogger(__name__)
 KINDS = {"fade": "fade_transition", "cut": "cut_transition"}
 SETTLE_S = 5.0  # espera máxima por uma transição que já estava rodando
 END_MARGIN_S = 2.0
-SWAP_S = 1.0
+SWAP_S = 1.0  # espera máxima pela cena que o OBS joga no preview depois de um corte
+STABLE_S = 0.2  # tempo sem o OBS mexer no preview para dar a troca por encerrada
 DRY_CUT = TransitionConfig(tipo="cut")
 
 
@@ -116,7 +117,7 @@ class Switcher:
                 await self._wait(ended, (transition.duration_s if transition else SETTLE_S) + END_MARGIN_S)
                 await self._unfreeze(scene)
             finally:
-                await self.give_back(setup, swapped=(before, scene))
+                await self.give_back(setup, leaving=before, ours=(scene,))
                 remember(None)
             return CutResult(before, at)
 
@@ -162,8 +163,12 @@ class Switcher:
             await self.obs.call("SetCurrentSceneTransition", transitionName=name)
             await asyncio.sleep(0.05)
 
-    async def give_back(self, setup: OperatorSetup, *, swapped: Iterable[Scene | None] = ()) -> None:
-        """Devolve transição, duração, substituição da cena e preview. O que o operador trocou nesse meio-tempo fica."""
+    async def give_back(self, setup: OperatorSetup, *, leaving: Scene | None = None,
+                        ours: Iterable[Scene | None] = ()) -> None:
+        """Devolve transição, duração, substituição da cena e preview. O que o operador trocou nesse meio-tempo fica.
+
+        `leaving` é a cena que saiu do ar agora e `ours`, as outras que o corte pode ter deixado no preview.
+        """
         await self._settled()
         try:
             if setup.override:
@@ -178,23 +183,30 @@ class Switcher:
         except ObsRequestError as exc:
             log.warning("Não deu para devolver a transição '%s': %s", setup.transition, exc)
         if setup.preview:
-            await self._give_back_preview(setup.preview, {scene.uuid for scene in swapped if scene})
+            wrong = {scene.uuid for scene in (leaving, *ours) if scene} - {setup.preview}
+            await self.clean_preview(wrong, lambda state: state.scene_by_uuid(setup.preview),
+                                     swapping=leaving is not None and leaving.uuid in wrong)
 
-    async def _give_back_preview(self, wanted: str, swapped: set[str]) -> None:
-        """O OBS joga a cena que saiu para o preview perto do fim da transição, antes ou depois de avisar: espera isso."""
-        deadline, returned = asyncio.get_running_loop().time() + SWAP_S, False
-        while asyncio.get_running_loop().time() < deadline:
+    async def clean_preview(self, wrong: set[str], right: Callable[[ObsState], Scene | None], *, swapping: bool) -> bool:
+        """Se o preview estiver com uma das cenas `wrong` (uuid), põe a `right` no lugar. Diz se precisou.
+
+        `swapping`: alguém acabou de cortar, e o OBS joga no preview a cena que saiu do ar, antes ou depois de avisar o fim
+        da transição: espera isso. Qualquer outra cena que esteja lá foi escolhida por alguém e fica.
+        """
+        await self._settled()
+        clock, found = asyncio.get_running_loop().time, False
+        give_up, quiet = clock() + SETTLE_S, clock() + (SWAP_S if swapping else STABLE_S)
+        while clock() < quiet:
             state = await self.obs.refresh()
-            now = state.preview.uuid if state.preview else ""
-            if now == wanted:
-                if returned or wanted in swapped:
-                    return
-            elif now in swapped and state.scene_by_uuid(wanted):
-                await self.obs.call("SetCurrentPreviewScene", sceneUuid=wanted)
-                returned = True
-            else:  # trocado por outra pessoa, cena apagada ou modo estúdio desligado: fica como está
-                return
+            if state.preview is None:  # modo estúdio desligado
+                break
+            if state.preview.uuid in wrong and (scene := right(state)):
+                if clock() > give_up:
+                    raise ObsError("O OBS não aceitou trocar a cena do preview.")
+                await self.obs.call("SetCurrentPreviewScene", sceneUuid=scene.uuid)
+                found, quiet = True, clock() + STABLE_S
             await asyncio.sleep(0.05)
+        return found
 
     async def _unfreeze(self, target: Scene) -> None:
         """Se alguém cortou no meio da nossa transição, confere se a imagem acompanhou e, se não, conserta.

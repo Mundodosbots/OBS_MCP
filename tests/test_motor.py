@@ -308,6 +308,102 @@ async def test_corte_do_operador_no_meio_da_entrada(engine, services, sim, simul
     assert last_display().result == "interrompido"
 
 
+@pytest.fixture
+async def studio_news(engine, services, sim, simulator):
+    """Modo estúdio com uma notícia no ar. Antes dela, CAM FRENTE no ar e CAM LADO esperando no preview."""
+    add_news()
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    sim.preview = sim.scene("CAM LADO").uuid
+    engine.insert_news_now()
+    await on_air(engine)
+    assert monitors(sim) == ("NOTICIA AUTO", "CAM LADO")
+
+
+def monitors(sim) -> tuple[str, str]:
+    """As duas telas do modo estúdio: o que está no ar e o preview."""
+    return sim.on_screen, sim.scenes[sim.preview].name
+
+
+@pytest.mark.parametrize(("how", "expected"), [
+    ("botão Transição", ("CAM LADO", "CAM FRENTE")),
+    ("painel", ("CAM LADO", "CAM FRENTE")),
+    ("atalho", ("ANUNCIO DO OPERADOR", "CAM FRENTE")),
+    ("atalho para a câmera de antes", ("CAM FRENTE", "CAM LADO")),
+])
+async def test_quem_corta_no_modo_estudio_nao_fica_com_a_insercao_no_preview(
+        engine, services, sim, simulator, studio_news, operator_scene, how, expected):
+    """O OBS joga no preview a cena que saiu do ar. Se ficasse a notícia, o próximo clique em Transição a traria de volta."""
+    match how:
+        case "botão Transição":
+            simulator.run(lambda: sim.cut(sim.preview))
+        case "painel":
+            await services.switcher.cut(services.obs.state.scene_by_name("CAM LADO"), None)
+        case "atalho":
+            simulator.run(lambda: sim.cut(operator_scene.uuid))
+        case _:
+            simulator.run(lambda: sim.cut(sim.scene("CAM FRENTE").uuid))
+    await finished(engine)
+    assert last_display().result == "interrompido"
+    assert monitors(sim) == expected
+
+
+async def test_preview_que_o_operador_escolhe_depois_de_cortar_fica(engine, sim, simulator, studio_news, operator_scene):
+    sim.once("CurrentPreviewSceneChanged", lambda: sim._set_preview(operator_scene.uuid))
+    simulator.run(lambda: sim.cut(sim.preview))
+    await finished(engine)
+    assert monitors(sim) == ("CAM LADO", "ANUNCIO DO OPERADOR")
+
+
+@pytest.mark.parametrize("instant", [False, True])
+async def test_clique_duplo_no_botao_transicao_nao_traz_a_insercao_de_volta(engine, sim, simulator, studio_news, instant):
+    lado = sim.preview
+
+    def click_again() -> None:
+        sim.cut(sim.preview)
+        if instant:  # a inserção passa pelo preview tão rápido que ninguém a vê lá
+            sim._set_preview(lado)
+
+    sim.once("CurrentPreviewSceneChanged", click_again)
+    simulator.run(lambda: sim.cut(lado))
+    await finished(engine)
+    assert "NOTICIA AUTO" not in monitors(sim)
+
+
+async def test_insercao_que_ja_estava_no_preview_sai_dele_no_fim(engine, sim, studio_news):
+    sim.preview = sim.scene("NOTICIA AUTO").uuid  # o operador clicou nela para ver
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert last_display().result == "exibido"
+    assert monitors(sim) == ("CAM FRENTE", "CAM LADO")
+
+
+async def test_modo_estudio_ligado_no_meio_da_insercao(engine, sim, simulator):
+    """Ao ligar o modo estúdio, o OBS põe no preview a mesma cena do ar: a da inserção."""
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    assert monitors(sim) == ("NOTICIA AUTO", "NOTICIA AUTO")
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert monitors(sim) == ("CAM FRENTE", "CAM FRENTE")
+
+
+async def test_corte_com_o_servico_fora_do_ar_tambem_limpa_o_preview(engine, services, env, sim, simulator, studio_news):
+    engine._insertion.cancel()  # morte súbita: nada é desfeito
+    await asyncio.wait({engine._insertion})
+    engine._loop_task.cancel()
+    await services.obs.stop()
+    simulator.run(lambda: sim.cut(sim.preview))
+    await eventually(lambda: monitors(sim) == ("CAM LADO", "NOTICIA AUTO"))
+
+    reborn = Services(env, news_transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
+    await reborn.start()
+    await eventually(lambda: settings_store.get_raw(settings_store.KEY_INSERTION) is None)
+    assert monitors(sim) == ("CAM LADO", "CAM FRENTE")
+    await reborn.stop()
+
+
 @pytest.mark.parametrize("moment", ["r_GetSceneSceneTransitionOverride", "r_GetCurrentProgramScene"])
 async def test_corte_no_ultimo_instante_antes_da_entrada(engine, sim, moment):
     """O operador corta enquanto o sistema se prepara para cortar: a imagem tem de ficar na cena dele."""
@@ -462,7 +558,7 @@ class Clock:
 def clock(engine):
     """Relógio parado e agendador na mão do teste."""
     engine._loop_task.cancel()
-    engine.now = Clock()
+    engine.now, engine._last_tick = Clock(), None  # senão, depois das 14h, parece que o relógio do PC voltou
     engine.airing.sleep.release()
     configure(intervalo_minimo_entre_insercoes_s=0)
     return engine.now
