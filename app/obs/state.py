@@ -85,6 +85,7 @@ class Stats:
 class ObsState:
     connected: bool = False
     error: str = ""
+    loading: bool = False  # sem `connected`: o OBS responde, mas ainda está abrindo ou trocando de coleção de cenas
     program: Scene | None = None
     preview: Scene | None = None  # só existe no modo estúdio
     studio_mode: bool = False

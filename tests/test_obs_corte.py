@@ -129,6 +129,84 @@ async def test_modo_estudio_ignora_o_corte_no_meio_e_o_sistema_refaz(obs, sim, s
     assert_operator_setup(sim)
 
 
+def before(sim, request: str, action, *, nth: int = 1) -> None:
+    """Faz algo logo antes de o OBS atender o enésimo pedido deste tipo."""
+    original, left = getattr(sim, request), [nth]
+
+    def answer(data):
+        left[0] -= 1
+        if not left[0]:
+            setattr(sim, request, original)
+            action()
+        return original(data)
+
+    setattr(sim, request, answer)
+
+
+@pytest.mark.parametrize("moment", ["ainda no esmaecer", "conferindo", "escolhendo o Cortar", "indo refazer", "refeito"])
+@pytest.mark.parametrize("second", ["ARTE", "VINHETA"])
+async def test_segundo_corte_do_operador_durante_o_conserto(obs, sim, simulator, moment, second):
+    """Modo estúdio: o 1º corte dele caiu no meio do nosso esmaecer e o OBS ignorou; o 2º cai enquanto o sistema conserta.
+    No fim, o nome e a imagem são os da cena pedida por último (ARTE é a que já está na tela)."""
+    switcher = await _ready(obs)
+    simulator.run(lambda: sim.add_input("fundo da vinheta", "color_source", sim.add_scene("VINHETA")))
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    done = []
+
+    def cut_again() -> None:
+        sim.cut(sim.scene(second).uuid)
+        done.append(second)
+
+    def first_cut() -> None:
+        sim.cut(sim.scene("CAM LADO").uuid)
+        match moment:
+            case "ainda no esmaecer":
+                cut_again()
+            case "conferindo":
+                before(sim, "r_GetSourceActive", cut_again)
+            case "escolhendo o Cortar":
+                before(sim, "r_SetCurrentSceneTransition", cut_again)
+            case "indo refazer":  # depois de conferir pela segunda vez, já com o Cortar escolhido
+                before(sim, "r_GetSourceActive", lambda: before(sim, "r_GetSceneList", cut_again), nth=3)
+            case "refeito":
+                before(sim, "r_SetCurrentProgramScene", lambda: sim.later(0, cut_again))
+
+    sim.once("SceneTransitionStarted", first_cut)
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    await eventually(lambda: sim.running is None)
+    await obs.refresh()
+    assert done
+    assert (obs.state.program.name, sim.on_screen) == (second, second)
+    assert_operator_setup(sim)
+
+
+@pytest.mark.parametrize(("before", "name", "ms"), [("Esmaecer", "Esmaecer", 700), ("Cortar", "Esmaecer", 700)])
+async def test_duracao_que_o_operador_muda_durante_a_troca_fica(obs, sim, before, name, ms):
+    switcher = await _ready(obs)
+    sim.transition = before
+    sim.once("SceneTransitionStarted", lambda: setattr(sim, "duration_ms", ms))
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    assert (sim.transition, sim.duration_ms) == (name, ms)
+
+
+async def test_transicao_que_o_operador_escolhe_durante_a_troca_fica_com_a_duracao_dele(obs, sim):
+    switcher = await _ready(obs)
+    sim.transitions["Deslizar"] = "slide_transition"
+    sim.once("SceneTransitionStarted", lambda: setattr(sim, "transition", "Deslizar"))
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    assert (sim.transition, sim.duration_ms) == ("Deslizar", 300)
+
+
+async def test_cena_do_ar_apagada_no_modo_estudio(obs, sim, simulator):
+    """O OBS fica sem cena no ar, com a imagem da apagada na tela, e não responde a `GetCurrentProgramScene`."""
+    switcher = await _ready(obs)
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    simulator.run(lambda: sim.r_RemoveScene({"sceneName": "CAM FRENTE"}))
+    await eventually(lambda: obs.state.program is None)
+    result = await switcher.cut(scene(obs, "CAM LADO"), DRY_CUT)
+    assert (result.before, sim.on_screen, obs.state.program.name) == (None, "CAM LADO", "CAM LADO")
+
+
 async def test_espera_a_transicao_que_ja_estava_rodando(obs, sim, simulator):
     switcher = await _ready(obs)
     sim.transition, sim.duration_ms = "Esmaecer", 150

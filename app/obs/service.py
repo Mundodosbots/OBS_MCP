@@ -25,6 +25,7 @@ from app.obs.client import (
     ObsClient,
     ObsError,
     ObsOffline,
+    ObsRequestError,
     Reply,
 )
 from app.obs.manual_detector import ManualChange, ManualDetector
@@ -35,7 +36,9 @@ log = logging.getLogger(__name__)
 
 RETRY_S, RETRY_AUTH_S = 2.0, 15.0
 NOT_READY_WAIT_S = 5.0
+STUCK_S = 60.0  # abrir ou trocar de coleção leva segundos
 NOT_YET = "O OBS ainda não respondeu."
+STUCK = "O OBS travou ao trocar de coleção de cenas. Feche e abra o OBS."
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,7 @@ class ObsService:
         self._meters_lock = asyncio.Lock()
         self._levels: dict[str, float] = {}
         self._signature: tuple | None = None
+        self._loading_since: float | None = None
         self._state_listeners: list[StateListener] = []
         self._manual_listeners: list[ManualListener] = []
         self._event_listeners: list[EventListener] = []
@@ -120,7 +124,7 @@ class ObsService:
                 await self._follow(self._client)
                 raise ObsOffline("O OBS foi fechado ou a conexão com ele caiu.")
             except ObsError as exc:
-                await self._publish(st.ObsState(error=str(exc)))
+                await self._publish(self._unavailable(exc))
                 if isinstance(exc, ObsAuthError):
                     pause = RETRY_AUTH_S
             except Exception as exc:  # noqa: BLE001 - o serviço tem de continuar tentando
@@ -155,7 +159,7 @@ class ObsService:
             return
         if name == "SceneTransitionStarted":
             self.in_transition = True
-        elif name == "SceneTransitionEnded":
+        elif name in ("SceneTransitionEnded", "CurrentSceneCollectionChanged"):  # a transição some com a coleção, sem aviso
             self.in_transition = False
             self.transition_end.set()
             self.transition_end = asyncio.Event()
@@ -172,10 +176,21 @@ class ObsService:
         async with self._refresh_lock:
             try:
                 state = st.read_state(await client.batch(st.STATE_REQUESTS))
+                self._loading_since = None
             except ObsError as exc:
-                state = st.ObsState(error=str(exc))
+                state = self._unavailable(exc)
         await self._publish(state)
         return state
+
+    def _unavailable(self, exc: ObsError) -> st.ObsState:
+        """O estado quando não deu para ler o OBS. Ele às vezes trava ao trocar de coleção e responde "ainda não" para sempre:
+        depois de um minuto, é isso que se diz."""
+        if not (isinstance(exc, ObsRequestError) and exc.code == NOT_READY):
+            self._loading_since = None
+            return st.ObsState(error=str(exc))
+        now = asyncio.get_running_loop().time()
+        self._loading_since = self._loading_since or now
+        return st.ObsState(error=STUCK if now - self._loading_since > STUCK_S else str(exc), loading=True)
 
     async def fresh(self) -> st.ObsState:
         """O mesmo que `refresh`, mas sem conexão levanta ObsOffline."""
@@ -193,7 +208,7 @@ class ObsService:
             if state.signature != self._signature:
                 self._signature = state.signature
                 await _notify(sync_roles, state)
-            change = self.detector.observe(state.program)
+            change = self.detector.observe(state.program, state.collection)
         else:
             if previous.connected or previous.error != state.error:
                 log.warning("OBS desconectado: %s", state.error)

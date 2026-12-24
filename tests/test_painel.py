@@ -356,7 +356,10 @@ def test_primeiros_passos_so_oferecem_o_que_a_pessoa_pode_fazer(app_client):
     app_client.portal.call(app_client.services.obs.stop)
     app_client.portal.call(app_client.services.obs._publish, ObsState(error="O OBS está fechado."))
     page = app_client.get("/painel/primeiros-passos").text
-    assert "O OBS está fechado." in page and "/sistema" not in page
+    assert "O OBS está fechado. No OBS, em Ferramentas" in page and "/sistema" not in page
+    app_client.portal.call(app_client.services.obs._publish, ObsState(error="Feche e abra o OBS.", loading=True))
+    page = app_client.get("/painel/primeiros-passos").text
+    assert "Feche e abra o OBS." in page and "Ferramentas" not in page  # a conexão está certa: não é para mexer nela
 
 
 def test_primeiros_passos_do_comeco_ao_fim(panel):

@@ -2,8 +2,9 @@
 
 Reproduz o que foi medido no OBS 32.2.2 (obs-websocket 5.7.4), inclusive as esquisitices que pegam o sistema:
 o aviso de troca só chega no fim da transição e nunca chega se ela for interrompida; no modo estúdio um corte no meio
-da transição é ignorado na imagem, embora o OBS diga que trocou; a "substituição de transição" congela a imagem quando
-interrompida; escolher transição tem efeito atrasado; vídeo fora do ar não informa duração.
+de um esmaecer é ignorado na imagem, embora o OBS diga que trocou; a "substituição de transição" congela a imagem quando
+interrompida; escolher transição tem efeito atrasado; vídeo fora do ar não informa duração; cada coleção de cenas guarda o
+que estava no ar; apagada a cena do ar, entra a vizinha ou, no modo estúdio, a imagem dela fica sem nenhuma cena no ar.
 """
 
 from __future__ import annotations
@@ -41,6 +42,10 @@ class SimError(Exception):
     def __init__(self, code: int, comment: str = "") -> None:
         super().__init__(comment)
         self.code, self.comment = code, comment
+
+
+class NoReply(Exception):
+    """O OBS recebe o pedido e nunca responde."""
 
 
 def _through_obs_data(value: Any) -> Any:
@@ -101,6 +106,8 @@ class Frame:
 
 
 class SimulatedObs:
+    PER_COLLECTION = ("scenes", "inputs", "program", "preview", "transition", "duration_ms")
+
     def __init__(self, password: str = "") -> None:
         self.password = password
         self.scenes: dict[str, SimScene] = {}
@@ -111,7 +118,7 @@ class SimulatedObs:
         self.frame: Frame | None = None
         self.previous: Frame | None = None  # a cena que ainda está saindo, durante a transição
         self.running: asyncio.Task | None = None
-        self._running_override = False
+        self._running_override = self._running_fade = False
         self._interrupted = False
         self.frozen = False
         self.studio, self.duplicate = False, True
@@ -128,6 +135,7 @@ class SimulatedObs:
         self.not_ready = False
         self.fail: dict[str, int] = {}  # pedido → código de erro a devolver
         self.collection = "Rádio"
+        self._closed: dict[str, dict[str, Any]] = {}  # as outras coleções de cenas, como estavam quando foram fechadas
         self._once: dict[str, list[Callable[[], None]]] = {}
         self._removed: dict[str, float] = {}
         self._clients: dict[ServerConnection, int] = {}
@@ -186,10 +194,10 @@ class SimulatedObs:
         return [source] if source in self.inputs else []
 
     def frame_sources(self, frame: Frame | None) -> list[str]:
-        if frame is None or frame.scene not in self.scenes:
+        if frame is None:
             return []
         if frame.items is None:
-            return self._sources(frame.scene)
+            return self._sources(frame.scene) if frame.scene in self.scenes else []
         return [s for source in frame.items for s in self._expand(source, (frame.scene,))]
 
     @property
@@ -236,8 +244,7 @@ class SimulatedObs:
         same = target == self.program
         leaving_scene, self.program = self.program, target
         if self.running is not None:
-            if self.studio:  # diz que trocou, mas a imagem não vai
-                self.emit("CurrentProgramSceneChanged", **self._scene_event(target))
+            if self.studio and self._running_fade:  # vai dizer que trocou, mas a imagem não vai
                 return
             self.running.cancel()
             self.emit("SceneTransitionEnded", **self._transition_event())
@@ -252,12 +259,30 @@ class SimulatedObs:
         self.frozen = False
         override = self.scenes[target].override
         name, duration = override or (self.transition, self.duration_ms)
-        seconds = duration / 1000 if self.transitions[name] == "fade_transition" else ASYNC_S
+        self._running_fade = self.transitions[name] == "fade_transition"
+        seconds = duration / 1000 if self._running_fade else ASYNC_S
         self._running_override = override is not None
         leaving = self.frame
         self._show(self._new_frame(target), leaving)
         self.emit("SceneTransitionStarted", **self._transition_event(name))
         self.running = asyncio.create_task(self._finish(seconds, name, leaving_scene))
+
+    def open_collection(self, name: str) -> None:
+        """Alguém abre outra coleção de cenas (nova, se não existir). O OBS guarda a atual com a cena que está no ar."""
+        self.emit("CurrentSceneCollectionChanging", sceneCollectionName=self.collection)
+        if self.running is not None:  # a transição some sem aviso de fim
+            self.running.cancel()
+        self._closed[self.collection] = {key: getattr(self, key) for key in self.PER_COLLECTION}
+        for source in set(self.frame_sources(self.frame)):
+            self._deactivated(self.inputs[source])
+        self.running = self.frame = self.previous = None
+        self.frozen = self._interrupted = False
+        self.collection, scene = name, SimScene("Cena")
+        new = dict(zip(self.PER_COLLECTION, ({scene.uuid: scene}, {}, scene.uuid, "", "Esmaecer", 300), strict=True))
+        vars(self).update(self._closed.pop(name, new))
+        self.preview = self.preview or self.program
+        self._show(self._new_frame(self.program), None)
+        self.emit("CurrentSceneCollectionChanged", sceneCollectionName=name)
 
     async def _finish(self, seconds: float, name: str, leaving_scene: str) -> None:
         await asyncio.sleep(seconds)
@@ -397,11 +422,14 @@ class SimulatedObs:
                 if op == 3:
                     self._clients[socket] = data.get("eventSubscriptions", 2047)
                     await self._send(socket, 2, {"negotiatedRpcVersion": 1})
-                elif op == 6:
-                    await self._send(socket, 7, {"requestId": data["requestId"], **self.answer(data)})
-                elif op == 8:
-                    results = [self.answer(item) for item in data["requests"]]
-                    await self._send(socket, 9, {"requestId": data["requestId"], "results": results})
+                try:
+                    if op == 6:
+                        await self._send(socket, 7, {"requestId": data["requestId"], **self.answer(data)})
+                    elif op == 8:
+                        results = [self.answer(item) for item in data["requests"]]
+                        await self._send(socket, 9, {"requestId": data["requestId"], "results": results})
+                except NoReply:
+                    pass
         except ConnectionClosed:
             pass
         finally:
@@ -492,7 +520,7 @@ class SimulatedObs:
                 "fpsNumerator": 30, "fpsDenominator": 1}
 
     def r_GetSceneCollectionList(self, _d: dict) -> dict:
-        return {"currentSceneCollectionName": self.collection, "sceneCollections": [self.collection]}
+        return {"currentSceneCollectionName": self.collection, "sceneCollections": [self.collection, *self._closed]}
 
     def r_GetSceneList(self, _d: dict) -> dict:
         def current(kind: str, uuid_: str | None) -> dict:
@@ -514,14 +542,27 @@ class SimulatedObs:
         scene = self._scene(d)
         if len(self.scenes) == 1:
             raise SimError(603, "You cannot remove the last scene in the collection.")
+        listed = [uuid_ for uuid_, s in self.scenes.items() if not s.is_group]
+        at = listed.index(scene.uuid)
+        neighbour = (listed[at + 1:] or listed[at - 1:])[0]  # a lista do OBS passa para a de baixo
         del self.scenes[scene.uuid]
         for other in self.scenes.values():
             other.items = [i for i in other.items if i.source != scene.uuid]
-        if self.program == scene.uuid:
-            self.program = next(iter(self.scenes))
-            self._show(self._new_frame(self.program), None)
+        self.emit("SceneRemoved", sceneName=scene.name, sceneUuid=scene.uuid, isGroup=False)
+        if self.preview == scene.uuid:
+            self._set_preview(neighbour)
+        if self.program != scene.uuid:
+            return
+        if self.studio:  # a cópia dela continua na tela, e para o OBS nenhuma cena está no ar
+            self.program = ""
+        else:
+            self.program = neighbour
+            self._show(self._new_frame(neighbour), None)
+            self.emit("CurrentProgramSceneChanged", **self._scene_event(neighbour))
 
     def r_GetCurrentProgramScene(self, _d: dict) -> dict:
+        if self.program not in self.scenes:
+            raise NoReply
         event = self._scene_event(self.program)
         return {**event, **{f"currentProgramS{key[1:]}": value for key, value in event.items()}}
 

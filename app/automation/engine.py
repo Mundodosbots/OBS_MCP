@@ -123,6 +123,8 @@ class AutomationEngine:
         self._loop_task: asyncio.Task | None = None
         self._tasks = BackgroundTasks()
         self._retry_at = 0.0
+        self._just_opened = False  # o OBS, ou outra coleção de cenas, acabou de abrir: falta olhar o que veio no ar
+        self._at_rest: dict[str, str] = {}  # coleção → cena que estava no ar na última leitura sem inserção
         self._cleaned_at = float("-inf")
         obs.add_manual_listener(self._on_manual_change)
         obs.add_state_listener(self._on_state)
@@ -238,16 +240,23 @@ class AutomationEngine:
     # ---------------------------------------------------- mudanças no OBS
     def _on_manual_change(self, change: ManualChange) -> None:
         self.last_manual_change, self.last_manual_at = (now_utc(), change.description), self.now()
+        if not change.collection:
+            self._just_opened = False  # o que está no ar agora foi escolha de alguém
         self._pause(change.description)
         self._abort(f"intervenção manual ({change.description})")
 
     def _on_state(self, previous: ObsState, state: ObsState) -> None:
-        if state.connected and not previous.connected:
-            self._retry_at = 0.0  # o OBS voltou: se ficou algo por desfazer, é agora
+        if not state.connected:
+            return
+        if not previous.connected or previous.collection != state.collection:
+            self._retry_at, self._just_opened = 0.0, True  # se nesta coleção ficou algo por desfazer, é agora
+        if state.program is None:
+            return
         # Corte feito pelo painel ou pelo Claude com a inserção no ar: ela acabou, mas a automação segue ligada.
-        mark = self.airing.mark
-        if self.airing.step == Step.NO_AR and mark and state.program and state.program.uuid != mark.target:
+        if self.airing.step == Step.NO_AR and state.program.uuid != self.airing.target:
             self._abort(f"a cena no ar passou para '{state.program.name}'")
+        if not (self._just_opened or self.busy or self.airing.mark):
+            self._at_rest[state.collection] = state.program.uuid
 
     def _abort(self, reason: str, camera: Scene | None = None) -> None:
         """Interrompe a inserção. Quem desfaz tudo é ela mesma. Se já está voltando para a câmera, deixa terminar."""
@@ -326,8 +335,12 @@ class AutomationEngine:
     # ------------------------------------------------------------- horários
     async def tick(self) -> None:
         clock = asyncio.get_running_loop().time()
-        if self.airing.mark and not self.busy and self.obs.state.connected and clock >= self._retry_at:
-            await self._recover()
+        if self.obs.state.connected and not self.busy:
+            if self._just_opened:
+                self._just_opened = False
+                self._adopt_leftover()
+            if self.airing.mark and clock >= self._retry_at:
+                await self._recover()
         if clock - self._cleaned_at > CLEANUP_EVERY_S:
             self._cleaned_at = clock
             await asyncio.to_thread(news.cleanup_media, self.media_dir, settings_store.automation().limpeza_midia_dias)
@@ -411,7 +424,7 @@ class AutomationEngine:
         if self.airing.mark:
             raise PreconditionFailed("a última inserção ainda está sendo desfeita")
         problems = resolver.role_problems(state, roles)
-        needed = ["cameras", "camera_padrao"]
+        needed = ["cameras"]
         if kind == "noticia":
             needed.append("noticia")
         elif sponsor is not None and sponsor.material_type != "cena":
@@ -485,8 +498,7 @@ class AutomationEngine:
             result, reason = "falhou", str(exc) or type(exc).__name__
             log.exception("Erro inesperado na inserção")
         try:
-            if result != "exibido":
-                await self._settle(self._abort_to)
+            await self._settle(self._abort_to)
         finally:
             self._close(item, slot if slot and again else None, result, reason, seconds)
             if slot is not None and slot.status == "executando":
@@ -550,7 +562,7 @@ class AutomationEngine:
 
     # ------------------------------------------------------------- conserto
     async def _settle(self, camera: Scene | None = None) -> bool:
-        """Desfaz a inserção que acabou mal. Se não der agora, o agendador tenta de novo a cada 10 s."""
+        """Desfaz o que a inserção deixou. Se não der agora, o agendador tenta de novo a cada 10 s."""
         try:
             back = await self.airing.settle(camera)
         except Exception as exc:  # noqa: BLE001
@@ -566,10 +578,21 @@ class AutomationEngine:
         return True
 
     async def _recover(self) -> None:
-        """Uma inserção ficou pela metade: o serviço caiu, ou o OBS fechou, com ela no ar."""
-        if await self._settle():
+        """Uma inserção ficou pela metade: com ela no ar, o serviço caiu, o OBS fechou ou abriram outra coleção de cenas."""
+        mark = self.airing.mark
+        if await self._settle() and mark not in self.airing.marks:
             audit.record(source="automacao", action="recuperacao_apos_queda", result="ok", principal=SYSTEM_PRINCIPAL,
                          detail="a inserção que ficou pela metade foi desfeita")
+
+    def _adopt_leftover(self) -> None:
+        """O OBS guarda a cena do ar quando fecha ou troca de coleção. Se abriu com uma das do sistema, sem nada anotado, é
+        sobra de uma exibição: volta para a câmera. Se ela já estava lá antes, foi alguém que quis: fica."""
+        state, roles, scene = self.obs.state, settings_store.roles(), self.obs.state.program
+        if self.airing.mark or scene is None or scene.uuid == self._at_rest.get(state.collection):
+            return
+        if resolver.role_of(state, roles, scene) in resolver.SYSTEM_ROLES and resolver.default_camera(state, roles):
+            self._event(f"'{scene.name}' estava no ar sem nenhuma exibição em andamento", "alerta")
+            self.airing.adopt(scene)
 
     # ------------------------------------------------------------- registro
     def _record(self, item: Insertion, result: str, reason: str, seconds: float | None = None) -> None:

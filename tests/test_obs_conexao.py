@@ -115,6 +115,24 @@ async def test_estado_diz_que_o_obs_esta_abrindo(obs, simulator):
     await eventually(lambda: obs.state.connected)
 
 
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_obs_travado_na_troca_de_colecao_e_dito_com_todas_as_letras(obs, simulator, monkeypatch, restarted):
+    """Às vezes o OBS nunca termina de trocar de coleção de cenas e responde "ainda não" para sempre: só reabrindo."""
+    monkeypatch.setattr("app.obs.service.STUCK_S", 0.5)
+    monkeypatch.setattr("app.obs.service.RETRY_S", 0.05)
+    simulator.sim.not_ready = True
+    if restarted:  # o serviço pode começar com o OBS já travado
+        await obs.stop()
+        await obs.start()
+    await eventually(lambda: "ainda está abrindo" in obs.state.error)
+    await eventually(lambda: obs.state.error == "O OBS travou ao trocar de coleção de cenas. Feche e abra o OBS.")
+    simulator.sim.not_ready = False
+    await eventually(lambda: obs.state.connected)
+    simulator.sim.not_ready = True  # a contagem é de cada vez
+    await eventually(lambda: not obs.state.connected)
+    assert "ainda está abrindo" in obs.state.error
+
+
 async def test_corte_do_operador_e_notado_ate_quando_o_obs_nao_avisa(obs, simulator):
     sim, changes, warned = simulator.sim, [], []
     obs.add_manual_listener(changes.append)

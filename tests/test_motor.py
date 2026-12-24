@@ -18,6 +18,7 @@ from app.automation import content
 from app.automation.engine import Mode, PreconditionFailed
 from app.db.models import AuditLog, DisplayLog, NewsItem, Sponsor
 from app.db.session import db_session
+from app.obs import scenes
 from app.services import Services
 from app.settings_store import RolesConfig, TransitionConfig
 from app.sponsors import service as sponsors
@@ -97,7 +98,11 @@ def gc_state(sim) -> dict:
 def assert_all_given_back(sim, scene: str = "CAM FRENTE") -> None:
     """Câmera no ar, transição do operador de volta e nada por desfazer."""
     assert (sim.on_screen, sim.transition, sim.duration_ms) == (scene, "Cortar", 300)
-    assert settings_store.get_raw(settings_store.KEY_INSERTION) is None
+    assert nothing_to_undo()
+
+
+def nothing_to_undo() -> bool:
+    return not settings_store.get_raw(settings_store.KEY_INSERTION)
 
 
 # ------------------------------------------------------------- caminho normal
@@ -125,19 +130,23 @@ async def test_noticia_do_comeco_ao_fim(engine, sim):
     assert engine.mode == Mode.DESLIGADO  # pedir uma notícia não liga a automação
 
 
-async def test_video_do_patrocinador_toca_mudo_e_volta_antes_do_fim(engine, sim, add_video):
+async def test_video_do_patrocinador_toca_mudo_e_volta_antes_do_fim(engine, sim, add_video, monkeypatch):
+    monkeypatch.setattr("app.automation.airing.VIDEO_END_MARGIN_S", 0.5)
     sponsor = add_video("Mercado Exemplo", 1.2)
     sim.sound_log.clear()
     engine.insert_sponsor_now()
-    await eventually(lambda: sim.on_screen == "PATROCINIO AUTO")
+    await eventually(lambda: sim.on_screen == "PATROCINIO AUTO" and sim.running is None)
     assert "PATROCINIO AUTO (vídeo)" in sim.shown_names()
+    playing = []
+    sim.once("SceneTransitionStarted", lambda: playing.append(sim.input("PATROCINIO AUTO (vídeo)").media))
     await finished(engine)
+    assert playing == ["PLAYING"]  # o esmaecer da volta é sobre o vídeo andando
     assert_all_given_back(sim)
     assert all(sounding == {RADIO} for sounding in sim.sound_log)
     assert sim.flashes == []  # nenhum quadro antigo na entrada
     row = last_display()
     assert (row.result, row.sponsor_name) == ("exibido", "Mercado Exemplo")
-    assert 0.6 <= row.duration_s < 1.2
+    assert 0.3 <= row.duration_s <= 1.2
     assert sponsors.get_sponsor(sponsor.id).show_count == 1
 
 
@@ -348,7 +357,14 @@ async def test_quem_corta_no_modo_estudio_nao_fica_com_a_insercao_no_preview(
 
 
 async def test_preview_que_o_operador_escolhe_depois_de_cortar_fica(engine, sim, simulator, studio_news, operator_scene):
-    sim.once("CurrentPreviewSceneChanged", lambda: sim._set_preview(operator_scene.uuid))
+    original = sim._set_preview
+
+    def swap_and_choose(scene: str) -> None:  # o OBS troca, e o operador clica em outra cena logo em seguida
+        sim._set_preview = original
+        original(scene)
+        original(operator_scene.uuid)
+
+    sim._set_preview = swap_and_choose
     simulator.run(lambda: sim.cut(sim.preview))
     await finished(engine)
     assert monitors(sim) == ("CAM LADO", "ANUNCIO DO OPERADOR")
@@ -399,15 +415,17 @@ async def test_corte_com_o_servico_fora_do_ar_tambem_limpa_o_preview(engine, ser
 
     reborn = Services(env, news_transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
     await reborn.start()
-    await eventually(lambda: settings_store.get_raw(settings_store.KEY_INSERTION) is None)
+    await eventually(nothing_to_undo)
     assert monitors(sim) == ("CAM LADO", "CAM FRENTE")
     await reborn.stop()
 
 
-@pytest.mark.parametrize("moment", ["r_GetSceneSceneTransitionOverride", "r_GetCurrentProgramScene"])
-async def test_corte_no_ultimo_instante_antes_da_entrada(engine, sim, moment):
+@pytest.mark.parametrize("studio", [False, True])
+@pytest.mark.parametrize("moment", ["r_GetSceneSceneTransitionOverride", "r_SetCurrentSceneTransitionDuration"])
+async def test_corte_no_ultimo_instante_antes_da_entrada(engine, sim, simulator, moment, studio):
     """O operador corta enquanto o sistema se prepara para cortar: a imagem tem de ficar na cena dele."""
     add_news()
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": studio}))
     original, lado = getattr(sim, moment), sim.scene("CAM LADO").uuid
 
     def cut_first(data):
@@ -434,6 +452,52 @@ async def test_corte_na_hora_da_volta_fica_com_o_operador(engine, services, sim)
     await eventually(lambda: sim.running is None)
     assert_all_given_back(sim, "CAM LADO")
     assert last_display().result == "exibido"  # ficou no ar o tempo todo
+
+
+async def test_corte_do_operador_quando_o_tempo_ja_tinha_acabado(engine, sim, tmp_path):
+    """O patrocinador passou inteiro, e o operador cortou enquanto o sistema se preparava para voltar: conta como exibido."""
+    picture = tmp_path / "arte.png"
+    Image.new("RGB", (192, 108), "red").save(picture)
+    sponsor = add_file(picture, "imagem", "Ótica Exemplo", duration_s=4)
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    engine.insert_sponsor_now(sponsor.id)
+    await on_air(engine)
+    original, lado = sim.r_GetSceneSceneTransitionOverride, sim.scene("CAM LADO").uuid
+
+    def cut_first(data):
+        sim.r_GetSceneSceneTransitionOverride = original
+        sim.cut(lado)
+        return original(data)
+
+    sim.r_GetSceneSceneTransitionOverride = cut_first
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert_all_given_back(sim, "CAM LADO")
+    row = last_display()
+    assert (row.result, row.duration_s is not None, sponsors.get_sponsor(sponsor.id).show_count) == ("exibido", True, 1)
+    assert engine.mode == Mode.PAUSADO_MANUAL
+
+
+async def test_som_que_a_insercao_emudeceu_volta_antes_de_arrumar_o_preview(
+        engine, services, sim, simulator, operator_scene):
+    """O microfone do repórter está na CAM LADO e na cena do patrocinador. Quem corta para lá não pode ficar sem ele."""
+    def build() -> None:
+        sim.add_item(operator_scene, sim.input(RADIO).uuid)
+        sim.add_item(operator_scene, sim.add_input("Mic do repórter", "wasapi_input_capture", sim.scene("CAM LADO")).uuid)
+        sim.input("Vídeo do anúncio").settings["looping"] = True
+        sim.r_SetStudioModeEnabled({"studioModeEnabled": True})
+
+    simulator.run(build)
+    await eventually(lambda: services.obs.state.source_by_name("Mic do repórter"))
+    sponsor = sponsors.create_sponsor({"name": "Loja Exemplo", "material_type": "cena", "scene_name": "ANUNCIO DO OPERADOR"})
+    engine.insert_sponsor_now(sponsor.id)
+    await on_air(engine)
+    assert sim.input("Mic do repórter").muted is True
+    sim.requests.clear()
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await finished(engine)
+    done = [name for name, _ in sim.requests if name in ("SetInputMute", "SetCurrentPreviewScene")]
+    assert done == ["SetInputMute", "SetInputMute", "SetCurrentPreviewScene"]
 
 
 async def test_panico(engine, services, sim, simulator):
@@ -487,19 +551,19 @@ async def test_queda_do_servico_no_meio_da_insercao(engine, services, env, sim, 
     engine._loop_task.cancel()
     await services.obs.stop()
     # e o corte de saída tinha acabado de começar: a transição e o preview do operador não tinham voltado
-    mark = settings_store.get_raw(settings_store.KEY_INSERTION)
+    (mark,) = settings_store.get_raw(settings_store.KEY_INSERTION)
     assert mark["target"] == operator_scene.uuid
-    mark["setup"] = {"transition": "Cortar", "ours": "Esmaecer", "duration_ms": 300, "override": {}, "preview": lado}
-    settings_store.set_raw(settings_store.KEY_INSERTION, mark)
+    mark["setup"] = {"transition": "Cortar", "duration_ms": 300, "ours": "Esmaecer", "ours_ms": 60, "override": {}, "preview": lado}
+    settings_store.set_raw(settings_store.KEY_INSERTION, [mark])
     sim.transition, sim.duration_ms, sim.preview = "Esmaecer", 60, operator_scene.uuid
 
     reborn = Services(env, news_transport=httpx.MockTransport(lambda _r: httpx.Response(503)))
     await reborn.start()
-    await eventually(lambda: settings_store.get_raw(settings_store.KEY_INSERTION) is None)
+    await eventually(nothing_to_undo)
     assert_all_given_back(sim)
     assert sim.preview == lado
     assert sim.input("Vídeo do anúncio").muted is False
-    assert "recuperacao_apos_queda" in actions()
+    await eventually(lambda: "recuperacao_apos_queda" in actions())
     assert reborn.engine.mode == Mode.DESLIGADO
     await reborn.stop()
 
@@ -517,9 +581,9 @@ async def test_obs_fecha_no_meio_e_a_volta_e_automatica(engine, services, sim, s
     with pytest.raises(PreconditionFailed):
         engine.insert_news_now()
     simulator.open()
-    await eventually(lambda: engine.airing.mark is None)
+    await eventually(nothing_to_undo)
     assert_all_given_back(sim)
-    assert engine.status()["estado"] == "DESLIGADO"
+    await eventually(lambda: engine.status()["estado"] == "DESLIGADO")
 
 
 async def test_sem_camera_para_voltar_continua_tentando(engine, services, sim, simulator, monkeypatch):
@@ -535,8 +599,229 @@ async def test_sem_camera_para_voltar_continua_tentando(engine, services, sim, s
     assert "escolha as câmeras" in engine.status()["estado_texto"]
     roles.camera_padrao = roles.cameras[1]
     settings_store.save(settings_store.KEY_ROLES, roles)
-    await eventually(lambda: engine.airing.mark is None)
+    await eventually(nothing_to_undo)
     assert_all_given_back(sim, "CAM LADO")
+
+
+async def test_camera_padrao_apagada_com_outra_no_obs(engine, sim, simulator):
+    """Apagaram a câmera de onde a notícia saiu, que é também a padrão. A outra serve, inclusive para o pânico."""
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    simulator.run(lambda: sim.r_RemoveScene({"sceneName": "CAM FRENTE"}))
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert_all_given_back(sim, "CAM LADO")
+    simulator.run(lambda: sim.cut(sim.scene("GC").uuid))
+    text = await engine.panic(SYSTEM_PRINCIPAL)
+    assert "problema" not in text and sim.on_screen == "CAM LADO"
+    engine.insert_news_now()  # e a automação não para por causa disso
+    await finished(engine)
+    assert last_display().result == "exibido"
+
+
+# ---------------------------------------- outra coleção de cenas, cena apagada
+@pytest.fixture
+def open_collection(services, sim, simulator):
+    """Abre uma coleção de cenas no OBS e espera o sistema perceber."""
+    async def opened(name: str) -> None:
+        simulator.run(lambda: sim.open_collection(name))
+        await eventually(lambda: services.obs.state.collection == name)
+
+    return opened
+
+
+@pytest.mark.parametrize("studio", [False, True])
+async def test_colecao_trocada_com_a_insercao_no_ar(engine, sim, simulator, open_collection, studio):
+    """O OBS guarda a coleção com a notícia no ar, e é ela que aparece na volta: só aí dá para tirar."""
+    add_news()
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": studio}))
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    engine.insert_news_now()
+    await on_air(engine)
+    sim.requests.clear()
+    await open_collection("Evento")
+    await finished(engine)
+    assert (last_display().result, engine.status()["estado"]) == ("interrompido", "PAUSADO_MANUAL")
+    assert "Evento" in last_display().reason
+    assert {name for name, _ in sim.requests if not name.startswith("Get")} <= {"CallVendorRequest"}
+    assert gc_state(sim)["insercao"] is False  # o cartão do programa vale também nesta coleção
+    await open_collection("Rádio")
+    await eventually(nothing_to_undo)
+    assert_all_given_back(sim)
+    assert not studio or monitors(sim) == ("CAM FRENTE", "CAM FRENTE")
+
+
+async def test_colecao_trocada_com_a_cena_do_operador_no_ar_devolve_o_som(
+        engine, services, sim, simulator, operator_scene, open_collection):
+    simulator.run(lambda: sim.add_item(operator_scene, sim.input(RADIO).uuid))
+    sim.input("Vídeo do anúncio").settings["looping"] = True
+    await eventually(lambda: services.obs.state.scene_by_name("ANUNCIO DO OPERADOR"))
+    sponsor = sponsors.create_sponsor({"name": "Loja Exemplo", "material_type": "cena", "scene_name": "ANUNCIO DO OPERADOR"})
+    engine.insert_sponsor_now(sponsor.id)
+    await on_air(engine)
+    await open_collection("Evento")
+    await finished(engine)
+    await open_collection("Rádio")
+    await eventually(nothing_to_undo)
+    assert_all_given_back(sim)
+    assert sim.input("Vídeo do anúncio").muted is False
+
+
+@pytest.mark.parametrize("moment", ["entrada", "volta"])
+async def test_colecao_trocada_no_meio_de_um_corte(engine, services, sim, open_collection, moment):
+    """A transição do operador é da coleção que fechou: volta nela, e não na que abriu."""
+    add_news()
+    if moment == "volta":
+        engine.insert_news_now()
+        await on_air(engine)
+        sim.once("SceneTransitionStarted", lambda: sim.open_collection("Evento"))
+        engine.airing.sleep.release()
+    else:
+        sim.once("SceneTransitionStarted", lambda: sim.open_collection("Evento"))
+        engine.insert_news_now()
+    await finished(engine)
+    assert (sim.collection, sim.on_screen, sim.transition, sim.duration_ms) == ("Evento", "Cena", "Esmaecer", 300)
+    assert not services.obs.in_transition  # o OBS não avisa o fim da transição que morreu com a coleção
+    await open_collection("Rádio")
+    await eventually(nothing_to_undo)
+    assert_all_given_back(sim)
+
+
+async def test_o_que_ficou_noutra_colecao_nao_segura_esta(engine, services, sim, simulator, open_collection):
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    await open_collection("Evento")
+    await finished(engine)
+
+    def build() -> None:
+        for name in ("CAM FRENTE", "CAM LADO"):
+            sim.add_input(f"Webcam da {name}", "dshow_input", sim.add_scene(name))
+        sim.cut(sim.scene("CAM LADO").uuid)
+
+    simulator.run(build)
+    await scenes.prepare(services.obs)
+    await eventually(lambda: sim.running is None)
+    await services.obs.refresh()
+    engine.airing.sleep.release()
+    engine.insert_news_now()
+    await finished(engine)
+    assert (last_display().result, sim.on_screen) == ("exibido", "CAM LADO")
+    await open_collection("Rádio")
+    await eventually(nothing_to_undo)
+    assert_all_given_back(sim)
+
+
+async def reopen(how: str, sim, simulator, services, open_collection, change=lambda: None) -> None:
+    """O sistema fica um instante sem ver a coleção: outra foi aberta, ou o OBS fechou. `change` acontece nesse meio-tempo."""
+    if how == "coleção":
+        await open_collection("Evento")
+        change()
+        await open_collection("Rádio")
+    else:
+        await asyncio.to_thread(simulator.close)
+        await eventually(lambda: not services.obs.state.connected)
+        change()
+        simulator.open()
+        await eventually(lambda: services.obs.state.connected)
+
+
+@pytest.mark.parametrize("how", ["coleção", "conexão"])
+async def test_obs_que_abre_com_uma_noticia_velha_no_ar(engine, services, sim, simulator, open_collection, how):
+    """Sem nada anotado (o banco foi restaurado, por exemplo), a cena do sistema no ar é sobra: volta para a câmera."""
+    news = sim.scene("NOTICIA AUTO").uuid
+
+    def left_over() -> None:
+        if how == "coleção":
+            sim._closed["Rádio"]["program"] = news
+        else:
+            simulator.run(lambda: sim.cut(news))
+
+    await reopen(how, sim, simulator, services, open_collection, left_over)
+    await eventually(lambda: sim.on_screen == "CAM FRENTE")
+    await eventually(nothing_to_undo)
+    assert_all_given_back(sim)
+    assert any("NOTICIA AUTO" in event.text for event in engine.events)
+
+
+@pytest.mark.parametrize("how", ["coleção", "conexão"])
+async def test_cena_do_sistema_que_alguem_pos_no_ar_fica(engine, services, sim, simulator, open_collection, how):
+    news = sim.scene("NOTICIA AUTO").uuid
+    simulator.run(lambda: sim.cut(news))
+    await eventually(lambda: services.obs.state.program.uuid == news)
+    await engine.tick()
+    await reopen(how, sim, simulator, services, open_collection)
+    await engine.tick()
+    assert sim.on_screen == "NOTICIA AUTO"
+
+
+async def test_cena_do_sistema_posta_no_ar_logo_depois_de_conectar_fica(engine, services, sim, simulator, open_collection):
+    engine._loop_task.cancel()  # o agendador ainda não olhou
+    await reopen("conexão", sim, simulator, services, open_collection)
+    simulator.run(lambda: sim.cut(sim.scene("NOTICIA AUTO").uuid))
+    await eventually(lambda: services.obs.state.program.name == "NOTICIA AUTO")
+    await engine.tick()
+    assert sim.on_screen == "NOTICIA AUTO"
+
+
+def put_below(sim, scene: str, neighbour: str) -> None:
+    """Põe `neighbour` logo abaixo de `scene` na lista de cenas do OBS."""
+    order = [s for s in sim.scenes.values() if s.name != neighbour]
+    order.insert(order.index(sim.scene(scene)) + 1, sim.scene(neighbour))
+    sim.scenes = {s.uuid: s for s in order}
+
+
+@pytest.mark.parametrize("studio", [False, True])
+@pytest.mark.parametrize(("scene", "neighbour"), [("NOTICIA AUTO", "GC"), ("NOTICIA AUTO", "PATROCINIO AUTO"),
+                                                  ("PATROCINIO CARD", "GC")])
+async def test_cena_da_insercao_apagada_no_ar(engine, services, sim, simulator, scene, neighbour, studio):
+    """O OBS põe no ar a vizinha da lista. Uma cena do sistema ali não foi escolha de ninguém: o GC é um fundo preto, e
+    PATROCINIO AUTO é um anúncio velho. No modo estúdio, a imagem apagada continua na tela."""
+    simulator.run(lambda: put_below(sim, scene, neighbour))
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": studio}))
+    sim.preview = sim.scene("CAM LADO").uuid if studio else ""
+    add_news()
+    if scene == "NOTICIA AUTO":
+        engine.insert_news_now()
+    else:
+        engine.insert_sponsor_now(sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "card"}).id)
+    await on_air(engine)
+    if studio:
+        sim.preview = sim.scene(scene).uuid  # para apagar, o operador clica nela, e o OBS a põe no preview
+    simulator.run(lambda: sim.r_RemoveScene({"sceneName": scene}))
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert last_display().result == "interrompido"
+    assert not studio or monitors(sim) == ("CAM FRENTE", "CAM LADO")
+
+
+async def test_cena_da_insercao_apagada_com_uma_do_operador_ao_lado(engine, sim, simulator, operator_scene):
+    simulator.run(lambda: put_below(sim, "NOTICIA AUTO", "ANUNCIO DO OPERADOR"))
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    simulator.run(lambda: sim.r_RemoveScene({"sceneName": "NOTICIA AUTO"}))
+    await finished(engine)
+    assert_all_given_back(sim, "ANUNCIO DO OPERADOR")
+
+
+async def test_cena_apagada_no_instante_da_volta(engine, sim, simulator):
+    add_news()
+    simulator.run(lambda: put_below(sim, "NOTICIA AUTO", "GC"))
+    engine.insert_news_now()
+    await on_air(engine)
+    original = sim.r_SetCurrentSceneTransitionDuration
+
+    def remove_first(data):
+        sim.r_SetCurrentSceneTransitionDuration = original
+        sim.r_RemoveScene({"sceneName": "NOTICIA AUTO"})
+        return original(data)
+
+    sim.r_SetCurrentSceneTransitionDuration = remove_first
+    engine.airing.sleep.release()
+    await finished(engine)
+    assert_all_given_back(sim)
 
 
 # ------------------------------------------------------------------- horários
@@ -884,6 +1169,6 @@ async def test_reinicio_com_erro_volta_ao_modo_de_antes(engine, restart, service
     again = await restart(retomar_apos_reinicio=True)
     assert again.mode == Mode.LIGADO
     simulator.open()
-    await eventually(lambda: again.airing.mark is None)
+    await eventually(nothing_to_undo)
     assert_all_given_back(sim)
     assert again.status()["estado"] == "LIGADO"

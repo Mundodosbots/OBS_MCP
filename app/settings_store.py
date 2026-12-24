@@ -160,7 +160,7 @@ KEY_ROLES = "papeis"
 KEY_GC = "gc"
 KEY_SYSTEM = "sistema"
 KEY_ENGINE_STATE = "estado_motor"
-KEY_INSERTION = "insercao_no_ar"
+KEY_INSERTION = "insercoes_por_desfazer"
 KEY_SOUND_CHECK = "som_medido"
 
 SECTIONS: dict[str, tuple[str, type[BaseModel]]] = {

@@ -87,10 +87,8 @@ def cameras(state: ObsState, roles: RolesConfig) -> list[Scene]:
 
 
 def default_camera(state: ObsState, roles: RolesConfig) -> Scene | None:
-    """A câmera padrão escolhida; sem escolha, a primeira câmera da lista."""
-    if roles.camera_padrao.nome:
-        return scene_of(state, roles.camera_padrao)
-    return next(iter(cameras(state, roles)), None)
+    """A câmera padrão escolhida; sem escolha, ou se ela sumiu do OBS, a primeira da lista que existir."""
+    return scene_of(state, roles.camera_padrao) or next(iter(cameras(state, roles)), None)
 
 
 def camera_role(state: ObsState, roles: RolesConfig, scene: Scene) -> CameraRole | None:
