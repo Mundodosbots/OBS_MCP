@@ -33,28 +33,36 @@ async def audible(obs: ObsService, scene_uuid: str, *, off_screen: bool = True) 
 
 
 async def missing(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]:
-    """Fontes que estão soando na primeira cena e se calariam na segunda. As mudas não fazem falta."""
+    """Fontes que soam na primeira cena, que deve estar no ar, e se calariam na segunda. Não fazem falta as mudas nem a
+    imagem que não manda som nenhum, como webcam sem microfone e câmera IP sem áudio."""
     needed, present = await audible(obs, from_uuid), await audible(obs, to_uuid)
     absent = [source for uuid, source in needed.items() if uuid not in present]
+    if any(source.has_video for source in absent):
+        sending = await obs.levels(0.3)
+        absent = [source for source in absent if not source.has_video or source.uuid in sending]
     return [s for s in absent if not (await obs.call("GetInputMute", inputUuid=s.uuid))["inputMuted"]]
 
 
 async def carry(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]:
     """Deixa a segunda cena com o mesmo som da primeira. Devolve as fontes que não estavam lá e foram postas."""
-    needed = await audible(obs, from_uuid)
-    done = set(await audible(obs, to_uuid, off_screen=False))  # já soam por estarem na própria cena
-    for item in await read_items(obs, to_uuid):
+    visible = await audible(obs, to_uuid, off_screen=False)  # já soam por estarem na própria cena
+    needed = [source for uuid, source in (await audible(obs, from_uuid)).items() if uuid not in visible]
+    return await place(obs, to_uuid, needed, alone=True)
+
+
+async def place(obs: ObsService, scene_uuid: str, sources: list[Source], *, alone: bool = False) -> list[Source]:
+    """Liga as fontes na cena, fora da tela, cada uma uma vez só. `alone`: as outras que estavam ali só pelo som são
+    desligadas. Devolve as que não estavam na cena."""
+    left = {source.uuid: source for source in sources}
+    for item in await read_items(obs, scene_uuid):
         if not item.off_screen:
             continue
-        wanted = item.uuid in needed and item.uuid not in done
-        if wanted:
-            done.add(item.uuid)
-        if item.enabled != wanted:
-            await enable_item(obs, to_uuid, item.id, wanted)
-    added = [source for uuid, source in needed.items() if uuid not in done]
-    for source in added:
-        await add_item(obs, to_uuid, source.uuid, {"positionX": OFF_SCREEN_X}, index=0, locked=True)
-    return added
+        wanted = left.pop(item.uuid, None) is not None
+        if item.enabled != wanted and (wanted or alone):
+            await enable_item(obs, scene_uuid, item.id, wanted)
+    for source in left.values():
+        await add_item(obs, scene_uuid, source.uuid, {"positionX": OFF_SCREEN_X}, index=0, locked=True)
+    return list(left.values())
 
 
 @dataclass(frozen=True)

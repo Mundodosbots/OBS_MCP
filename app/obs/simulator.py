@@ -118,7 +118,7 @@ class SimulatedObs:
         self.streaming = self.reconnecting = self.recording = False
         self.skipped_frames = 0
         self.global_audio: dict[str, str] = {}
-        self.levels: dict[str, float] = {}  # nome da fonte → pico
+        self.levels: dict[str, float | None] = {}  # nome da fonte → pico. None = não manda som, como webcam sem microfone
         self.videos: dict[str, float | None] = {}  # arquivo → segundos (None: com defeito)
         self.vendor_events: list[dict[str, Any]] = []
         self.requests: list[tuple[str, dict[str, Any]]] = []
@@ -205,6 +205,7 @@ class SimulatedObs:
         """Fontes que soam nesse quadro (repetidas se aparecem mais de uma vez: soam dobradas)."""
         return [self.inputs[s].name for s in self.frame_sources(frame)
                 if KINDS[self.inputs[s].kind][1] & AUDIO and not self.inputs[s].muted
+                and self.levels.get(self.inputs[s].name, 0.1) is not None
                 and (self.inputs[s].kind != "browser_source" or self.inputs[s].settings.get("reroute_audio"))]
 
     def _log_sound(self) -> None:
@@ -434,8 +435,8 @@ class SimulatedObs:
                           if KINDS[self.inputs[s].kind][1] & AUDIO]
                 active += [i for i in self.inputs.values() if i.name in self.global_audio.values()]
                 self.emit("InputVolumeMeters", inputs=[
-                    {"inputName": i.name, "inputUuid": i.uuid,
-                     "inputLevelsMul": [[(0.0 if i.muted else level) / 2, 0.0 if i.muted else level, level]] * 2}
+                    {"inputName": i.name, "inputUuid": i.uuid, "inputLevelsMul": [] if level is None else
+                     [[(0.0 if i.muted else level) / 2, 0.0 if i.muted else level, level]] * 2}
                     for i in active for level in (self.levels.get(i.name, 0.1),)])
 
     # ------------------------------------------------------------- buscas
@@ -755,7 +756,8 @@ def demo(password: str = "") -> SimulatedObs:
     sound = obs.add_input("Áudio da mesa", "wasapi_input_capture")
     for scene, webcam in (("CAM FRENTE", "Webcam da frente"), ("CAM LADO", "Webcam do lado")):
         camera = obs.add_scene(scene)
-        obs.add_input(webcam, "dshow_input", camera).muted = True
+        obs.add_input(webcam, "dshow_input", camera)
+        obs.levels[webcam] = None
         obs.add_item(camera, sound.uuid)
     return obs
 

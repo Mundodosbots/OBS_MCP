@@ -185,28 +185,35 @@ async def put_gc(services: Services, ref: str = "") -> str:
     return f"GC colocado em: {', '.join(added)}." if added else "O GC já estava em todas. Nada foi mudado."
 
 
-def radio_camera(state: ObsState) -> Scene:
-    """Cena que serve de referência do som da rádio: a câmera no ar, a câmera padrão ou, sem câmeras, a que estiver no ar."""
+def radio_camera(state: ObsState, target: Scene | None = None) -> Scene:
+    """Cena que serve de referência do som da rádio: a câmera no ar, a câmera padrão ou, sem câmeras, a que estiver no ar.
+    `target` é a cena que vai receber o som: não serve de referência para ela mesma."""
     roles = settings_store.roles()
-    if state.program in resolver.cameras(state, roles):
-        return state.program
-    camera = resolver.default_camera(state, roles) or state.program
-    if camera is None:
-        raise ObsError("O OBS está sem cena no ar.")
-    return camera
+    on_air = state.program if state.program in resolver.cameras(state, roles) else None
+    for scene in (on_air, resolver.default_camera(state, roles), state.program):
+        if scene is not None and scene != target:
+            return scene
+    raise ObsError("O OBS está sem cena no ar." if target is None else
+                   f"'{target.name}' é a única cena com o som da rádio: não há de onde copiar.")
 
 
 async def carry_sound(services: Services, ref: str) -> str:
     """Põe na cena o som da rádio que falta nela, sem mudar a imagem."""
     state = await services.obs.fresh()
-    scene, camera = resolver.find_scene(state, ref), radio_camera(state)
-    if scene == camera:
-        raise ObsError(f"'{scene.name}' é a câmera de onde o som é copiado.")
-    added = await sound.carry(services.obs, camera.uuid, scene.uuid)
-    if not added:
+    scene = resolver.find_scene(state, ref)
+    camera = radio_camera(state, target=scene)
+    absent = await sound.missing(services.obs, camera.uuid, scene.uuid)
+    measured = settings_store.get_raw(settings_store.KEY_SOUND_CHECK)
+    if known := measured and measured["faltam"].pop(scene.name, None):  # o que a medição viu faltar, com outra cena no ar
+        present = [*await sound.audible(services.obs, scene.uuid), *(source.uuid for source in absent)]
+        absent += [source for source in state.sources if source.name in known and source.uuid not in present]
+    await sound.place(services.obs, scene.uuid, absent)
+    if known:
+        settings_store.set_raw(settings_store.KEY_SOUND_CHECK, measured)
+    if not absent:
         return f"A cena '{scene.name}' já tinha o mesmo som de '{camera.name}'."
     await _show_now(services, scene)
-    return f"Som da rádio colocado na cena '{scene.name}': {', '.join(s.name for s in added)}."
+    return f"Som da rádio colocado na cena '{scene.name}': {', '.join(source.name for source in absent)}."
 
 
 async def use_layout(services: Services, name: str, fields: dict[str, str], *, scene_name: str, camera: str = "") -> str:
@@ -328,11 +335,24 @@ async def adjust_audio(services: Services, ref: str, *, volume_db: float | None 
     return f"'{source.name}': {', '.join(done)}."
 
 
-async def measure_sound(services: Services, seconds: float = 1.5) -> str:
-    """Mede o que está soando agora e guarda o resultado, que o painel mostra em "Primeiros passos"."""
+async def measure_sound(services: Services, seconds: float = 1.5) -> dict[str, Any]:
+    """Mede o som que está no ar e vê em que câmeras ele falta (`faltam`: câmera → fontes): ao cortar para elas, esse som
+    pararia. O resultado fica guardado, e o painel mostra em "Primeiros passos"."""
     check = await sound.measure(services.obs, seconds)
-    settings_store.set_raw(settings_store.KEY_SOUND_CHECK, {"ok": check.ok, "texto": check.text})
-    return check.text
+    state = await services.obs.fresh()
+    reference, silent = radio_camera(state), {}
+    for camera in resolver.cameras(state, settings_store.roles()):
+        if camera != reference and (absent := await sound.missing(services.obs, reference.uuid, camera.uuid)):
+            silent[camera.name] = [source.name for source in absent]
+    result = {"ok": check.ok, "texto": check.text, "faltam": silent}
+    settings_store.set_raw(settings_store.KEY_SOUND_CHECK, result)
+    return result
+
+
+def sound_text(measured: dict[str, Any]) -> str:
+    silent = "; ".join(f"{camera} (sem {', '.join(names)})" for camera, names in measured["faltam"].items())
+    return measured["texto"] + (
+        f" Falta som em: {silent}. Se alguma dessas fontes não devia ter som, silencie no OBS." if silent else "")
 
 
 async def sponsor_scene_problem(services: Services, sponsor: Sponsor) -> str:
@@ -342,17 +362,6 @@ async def sponsor_scene_problem(services: Services, sponsor: Sponsor) -> str:
     except (content.MaterialError, ObsError) as exc:
         return str(exc)
     return ""
-
-
-async def silent_cameras(services: Services) -> dict[str, list[str]]:
-    """Câmeras em que falta som da câmera padrão, e quais fontes: cortar para elas deixaria a rádio muda."""
-    state, roles = await services.obs.fresh(), settings_store.roles()
-    reference = resolver.default_camera(state, roles)
-    found = {}
-    for camera in resolver.cameras(state, roles):
-        if reference and camera != reference and (absent := await sound.missing(services.obs, reference.uuid, camera.uuid)):
-            found[camera.name] = [source.name for source in absent]
-    return found
 
 
 # ------------------------------------------------------ transmissão e gravação

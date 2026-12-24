@@ -145,7 +145,7 @@ async def test_corte_do_sistema_nao_conta_como_mexida(obs, simulator):
 async def test_mede_o_som_das_fontes(obs, simulator):
     simulator.sim.levels["Áudio da mesa"] = 0.5
     mesa = obs.state.source_by_name("Áudio da mesa")
-    webcam = obs.state.source_by_name("Webcam da frente")
-    levels = await obs.levels(0.3)
-    assert levels[mesa.uuid] == 0.5
-    assert levels[webcam.uuid] == 0.0  # silenciada
+    assert await obs.levels(0.3) == {mesa.uuid: 0.5}  # a webcam não tem microfone
+    simulator.sim.input("Áudio da mesa").muted = True
+    await asyncio.sleep(0.1)  # deixa passar as medidas que já estavam a caminho
+    assert await obs.levels(0.3) == {mesa.uuid: 0.0}

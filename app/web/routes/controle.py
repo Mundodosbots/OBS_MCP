@@ -92,8 +92,10 @@ async def control_audio(request: Request, principal: Principal = Depends(AUDIO))
 
 @router.post("/controle/medir-som")
 async def control_measure(request: Request, principal: Principal = Depends(require("ver_estado"))) -> Response:
-    return await run_action(request, principal, "medir_som", lambda _d: control.measure_sound(get_services()),
-                            back=back_to(request, "/controle"))
+    async def work(_d: dict[str, str]) -> str:
+        return control.sound_text(await control.measure_sound(get_services()))
+
+    return await run_action(request, principal, "medir_som", work, back=back_to(request, "/controle"))
 
 
 @router.post("/controle/levar-som")

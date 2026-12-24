@@ -149,8 +149,9 @@ class ObsService:
         if name == "InputVolumeMeters":
             for item in data["inputs"]:
                 # de cada canal vêm: média, pico depois do volume e do mudo, pico antes deles
-                peak = max((channel[1] for channel in item["inputLevelsMul"]), default=0.0)
-                self._levels[item["inputUuid"]] = max(peak, self._levels.get(item["inputUuid"], 0.0))
+                peaks = [channel[1] for channel in item["inputLevelsMul"]]
+                if peaks:  # webcam sem microfone aparece aqui sem canal nenhum
+                    self._levels[item["inputUuid"]] = max(*peaks, self._levels.get(item["inputUuid"], 0.0))
             return
         if name == "SceneTransitionStarted":
             self.in_transition = True
@@ -227,7 +228,8 @@ class ObsService:
         return replies
 
     async def levels(self, seconds: float = 1.5) -> dict[str, float]:
-        """Maior nível de som (0 a 1) de cada fonte durante a medição, já com volume e mudo aplicados."""
+        """Maior nível (0 a 1) de cada fonte que mandou som durante a medição, já com volume e mudo aplicados. Silêncio também
+        é som mandado (0): quem não aparece aqui não manda nada ou não está no ar."""
         async with self._meters_lock:
             client = self._connected()
             self._levels = {}

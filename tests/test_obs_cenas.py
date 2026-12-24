@@ -149,7 +149,11 @@ async def test_leva_o_som_uma_vez_so_e_fora_da_tela(obs, simulator):
     sim = simulator.sim
     await prepared(obs, sim)
     source, target = sim.scene("CAM FRENTE").uuid, sim.scene("PATROCINIO CARD").uuid
-    assert [s.name for s in await sound.missing(obs, source, target)] == ["Áudio da mesa"]  # a webcam está muda
+    assert [s.name for s in await sound.missing(obs, source, target)] == ["Áudio da mesa"]  # a webcam não tem microfone
+    sim.levels["Webcam da frente"] = 0.0  # tem, e ninguém está falando agora
+    assert {s.name for s in await sound.missing(obs, source, target)} == {"Áudio da mesa", "Webcam da frente"}
+    sim.input("Webcam da frente").muted = True
+    assert [s.name for s in await sound.missing(obs, source, target)] == ["Áudio da mesa"]
     assert {s.name for s in await sound.carry(obs, source, target)} == {"Áudio da mesa", "Webcam da frente"}
     assert await sound.missing(obs, source, target) == []
     assert await sound.carry(obs, source, target) == []
@@ -200,12 +204,17 @@ async def test_som_dentro_de_grupo_e_de_cena_aninhada(obs, simulator):
 
 async def test_medicao_do_som(obs, simulator):
     simulator.sim.levels.update({"Áudio da mesa": 0.5, "Webcam da frente": 0.9})
+    simulator.sim.input("Webcam da frente").muted = True
     check = await sound.measure(obs, 0.3)
-    assert check.ok and check.text == "Som no ar: Áudio da mesa (-6 dB)."  # a webcam está silenciada
+    assert check.ok and check.text == "Som no ar: Áudio da mesa (-6 dB)."
     simulator.sim.levels["Áudio da mesa"] = 0.0
     await asyncio.sleep(0.1)  # deixa passar as medidas que já estavam a caminho
     check = await sound.measure(obs, 0.3)
     assert not check.ok and "em silêncio" in check.text
+    simulator.run(lambda: simulator.sim.levels.update({"Áudio da mesa": None, "Webcam da frente": None}))
+    await asyncio.sleep(0.1)
+    check = await sound.measure(obs, 0.3)
+    assert not check.ok and "Nenhuma fonte" in check.text
 
 
 # ------------------------------------------------------------------- vídeo

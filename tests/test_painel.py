@@ -380,14 +380,31 @@ def test_primeiros_passos_do_comeco_ao_fim(panel):
     assert "Primeiros passos" not in panel.get("/").text  # tudo pronto: o quadro sai da frente
 
 
-def test_camera_sem_o_som_da_radio_tem_o_botao_que_resolve(panel):
+@pytest.mark.parametrize("on_air", ["CAM FRENTE", "CAM LADO"])
+def test_camera_sem_o_som_da_radio_tem_o_botao_que_resolve(panel, on_air):
     prepare_obs(panel)
     side = panel.sim.scene("CAM LADO")
     side.items = [i for i in side.items if i.source != panel.sim.input("Áudio da mesa").uuid]
-    page = text(panel.get("/painel/primeiros-passos").text)
-    assert "Levar o som para CAM LADO" in page
-    assert act(panel, "/controle/levar-som?de=inicio", {"cena": "CAM LADO"}).startswith("ok")
-    assert "Levar o som para CAM LADO" not in text(panel.get("/painel/primeiros-passos").text)
+
+    def steps() -> str:
+        return text(panel.get("/painel/primeiros-passos").text)
+
+    assert "Falta som" not in steps()  # só dá para saber medindo
+    act(panel, "/controle/medir-som?de=inicio")
+    assert "Falta som em: CAM LADO (sem Áudio da mesa)." in steps() and "Levar o som para CAM LADO" in steps()
+    act(panel, "/controle/cortar", {"cena": on_air})  # com ela no ar, o som vem da câmera padrão
+    assert act(panel, "/controle/levar-som?de=inicio", {"cena": "CAM LADO"}) == (
+        "ok: Som da rádio colocado na cena 'CAM LADO': Áudio da mesa.")
+    assert "Falta som" not in steps() and "Levar o som para CAM LADO" not in steps()
+
+
+def test_trocar_as_cameras_pede_nova_medicao_do_som(panel):
+    prepare_obs(panel)
+    act(panel, "/controle/medir-som")
+    assert "Som no ar" in panel.get("/painel/primeiros-passos").text
+    front = panel.sim.scene("CAM FRENTE").uuid
+    act(panel, "/automacao/cameras", {"cameras": [front], "camera_padrao": front})
+    assert "Som no ar" not in panel.get("/painel/primeiros-passos").text
 
 
 # ------------------------------------------------------------------------ GC

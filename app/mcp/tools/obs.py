@@ -83,11 +83,11 @@ class MedirSom(BaseModel):
 
 
 @tool("medir_som", title="Medir o som", permission="ver_estado", model=MedirSom, read_only=True,
-      description="Mede o som que está saindo do OBS agora, fonte por fonte, e avisa se alguma câmera está sem o som da "
-                  "rádio (ao cortar para ela, a rádio ficaria muda).")
+      description="Mede o som que está saindo do OBS agora, fonte por fonte, e avisa em que câmeras falta o som que está no "
+                  "ar: ao cortar para elas, esse som para.")
 async def medir_som(ctx: ToolCtx, args: MedirSom) -> dict:
-    return {"medicao": await control.measure_sound(ctx.services, args.segundos),
-            "cameras_sem_o_som_da_radio": await control.silent_cameras(ctx.services)}
+    measured = await control.measure_sound(ctx.services, args.segundos)
+    return {"medicao": measured["texto"], "cameras_sem_o_som_da_radio": measured["faltam"]}
 
 
 # --------------------------------------------------------------- cena no ar

@@ -95,12 +95,10 @@ async def _gc(services: Services) -> Result:
         Action("Colocar o GC nas câmeras", "/gc/colocar?de=inicio", "gc")]
 
 
-async def _sound(services: Services) -> Result:
-    measured = settings_store.get_raw(KEY_SOUND_CHECK) or {"ok": False, "texto": "Com a rádio tocando, meça o som."}
-    silent = await control.silent_cameras(services)
+async def _sound(_services: Services) -> Result:
+    measured = settings_store.get_raw(KEY_SOUND_CHECK) or {
+        "ok": False, "texto": "Com uma câmera no ar e a rádio tocando, meça o som.", "faltam": {}}
     actions = [Action(f"Levar o som para {camera}", "/controle/levar-som?de=inicio", "audio", fields={"cena": camera})
-               for camera in silent]
-    text = measured["texto"]
-    if silent:
-        text += " Ficariam mudas: " + "; ".join(f"{camera} (sem {', '.join(names)})" for camera, names in silent.items()) + "."
-    return measured["ok"] and not silent, text, [*actions, Action("Medir agora", "/controle/medir-som?de=inicio", "ver_estado")]
+               for camera in measured["faltam"]]
+    return measured["ok"] and not measured["faltam"], control.sound_text(measured), [
+        *actions, Action("Medir agora", "/controle/medir-som?de=inicio", "ver_estado")]
