@@ -132,6 +132,32 @@ def test_o_sim_nao_vale_para_outra_coisa(agent):
     assert {s.name for s in agent.sim.scenes.values()} >= {"SOBRANDO", "OUTRA"}
 
 
+def test_se_o_obs_mudou_depois_da_pergunta_pergunta_de_novo(agent):
+    """O usuário disse sim para apagar "BANNER A". Se até lá ela sumiu, "banner" passa a ser outra cena."""
+    banner = agent.sim.add_scene("BANNER A")
+    asked = call(agent, agent.token, "remover_cena", {"cena": "banner"})["structuredContent"]["pergunta"]
+    assert "BANNER A" in asked
+    agent.sim.add_scene("BANNER B")
+    del agent.sim.scenes[banner.uuid]
+    again = call(agent, agent.token, "remover_cena", {"cena": "banner", "confirmado": True})
+    assert PENDING in text_of(again) and "BANNER B" in again["structuredContent"]["pergunta"]
+    assert "BANNER B" in {s.name for s in agent.sim.scenes.values()}
+    done = call(agent, agent.token, "remover_cena", {"cena": "banner", "confirmado": True})  # sim para a pergunta nova
+    assert not done.get("isError") and "BANNER B" not in {s.name for s in agent.sim.scenes.values()}
+
+
+def test_pergunta_do_pedido_avancado_traz_nomes(agent):
+    """Identificadores do OBS não dizem nada a quem vai responder sim ou não."""
+    camera = agent.sim.scene("CAM FRENTE")
+    item = next(i for i in camera.items if i.source == agent.sim.input("Webcam da frente").uuid)
+    asked = call(agent, agent.token, "funcao_obs", {"pedido": "RemoveSceneItem", "dados": {
+        "sceneUuid": camera.uuid, "sceneItemId": item.id}})["structuredContent"]["pergunta"]
+    assert "CAM FRENTE" in asked and "Webcam da frente" in asked
+    missing = call(agent, agent.token, "funcao_obs", {"pedido": "RemoveSceneItem", "dados": {
+        "sceneUuid": camera.uuid, "sceneItemId": 999}})
+    assert PENDING in text_of(missing)  # quem diz que não existe é o OBS, na hora de executar
+
+
 def test_argumentos_invalidos_em_portugues(agent):
     assert "Argumentos inválidos" in agent.fails("ajustar_audio", fonte="Áudio da mesa", volume_db=12)
     assert "Argumentos inválidos" in agent.fails("cortar_para")
@@ -327,4 +353,7 @@ def test_historico_filtra(agent):
         for kind, result in (("noticia", "exibido"), ("patrocinador", "falhou")):
             session.add(DisplayLog(kind=kind, item_title=kind, result=result))
     history = json.loads(agent.use("historico_exibicoes", tipo="noticia"))
-    assert [row["item"] for row in history["exibicoes"]] == ["noticia"]
+    assert [row["item"] for row in history["exibicoes"]] == ["noticia"] and "aviso" not in history
+    cut = json.loads(agent.use("historico_exibicoes", limite=1))
+    assert len(cut["exibicoes"]) == 1 and cut["total"] == 2 and cut["resumo"] == {"exibido": 1, "falhou": 1}
+    assert "só as 1 mais recentes" in cut["aviso"]

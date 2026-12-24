@@ -178,6 +178,8 @@ class NewsItem(Base):
 
 class Sponsor(Base):
     __tablename__ = "sponsors"
+    # Sem isto, o SQLite reaproveita o número do último excluído, e o comprovante de exibições é guardado por número.
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
@@ -206,9 +208,11 @@ class Sponsor(Base):
 
 
 class Art(Base):
-    """Biblioteca de artes: arquivos recebidos e artes criadas pelo agente."""
+    """Biblioteca de artes: arquivos recebidos e artes criadas pelo agente. O número não se repete: é por ele que o Claude
+    cita cada uma."""
 
     __tablename__ = "arts"
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(200))

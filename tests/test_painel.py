@@ -6,19 +6,20 @@ import io
 import json
 import math
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from bs4 import BeautifulSoup
 from PIL import Image
 
-from app import settings_store
+from app import backup, settings_store
 from app.db.models import AuditLog, DisplayLog, NewsItem, PersonalToken, User
 from app.db.session import db_session
 from app.main import MAX_BODY
 from app.obs import scenes
 from app.sponsors import service as sponsors
-from app.timeutil import now_utc
+from app.timeutil import now_local, now_utc
 from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema
 from tests.conftest import SENHA_OBS, SENHA_TESTE, act, csrf_from, login, make_token, make_user, prepare_obs
 
@@ -404,6 +405,96 @@ def test_planilha_de_exibicoes(panel):
     lines = response.content.decode("utf-8-sig").splitlines()
     assert lines[0].startswith("inicio;fim;tipo") and len(lines) == 2
     assert ";'=cmd();" in lines[1]  # não vira fórmula no Excel
+
+
+def test_comprovante_conta_tudo_mesmo_quando_a_lista_e_cortada(panel, monkeypatch):
+    monkeypatch.setattr("app.web.routes.admin.HISTORY_ROWS", 3)
+    now = now_utc()
+    with db_session() as session:
+        session.add_all(DisplayLog(started_at=now - timedelta(minutes=n), kind="patrocinador", item_title=f"Item {n}",
+                                   sponsor_id=1, result="exibido" if n < 9 else "falhou") for n in range(10))
+        session.add(DisplayLog(started_at=now, kind="noticia", item_title="Notícia", result="exibido"))
+    start = f"inicio={(now_local() - timedelta(days=2)).date()}"
+    page = panel.get(f"/exibicoes?{start}&patrocinador=1").text
+    assert "<b>10</b> registro(s)" in page and "exibido: 9" in page and "falhou: 1" in page
+    assert "só as 3 mais recentes" in page and "Item 2" in page and "Item 3" not in page
+    lines = panel.get(f"/exibicoes.csv?{start}&patrocinador=1").content.decode("utf-8-sig").splitlines()
+    assert len(lines) == 11 and "Item 9;" in lines[1] and "Item 0;" in lines[-1]
+
+
+HUGE = "99999999999999999999"
+
+
+@pytest.mark.parametrize("address", [
+    "/exibicoes?patrocinador=²", f"/exibicoes?patrocinador={HUGE}", "/exibicoes?fim=9999-12-31",
+    "/exibicoes.csv?inicio=0001-01-01", "/auditoria?pagina=²", f"/auditoria?pagina={HUGE}", "/auditoria?pagina=-1"])
+def test_endereco_digitado_errado_nao_da_erro(panel, address):
+    assert panel.get(address).status_code == 200
+
+
+@pytest.mark.parametrize(("url", "data"), [
+    ("/tokens/novo", {"nome": "x", "validade_dias": HUGE}), ("/tokens/novo", {"nome": "x", "validade_dias": "sempre"}),
+    ("/tokens/novo", {"nome": "x", "validade_dias": "0"}), ("/artes/1/usar", {"patrocinador": "²"}),
+    ("/artes/1/usar", {"patrocinador": HUGE})])
+def test_numero_impossivel_no_formulario_e_recusado(panel, url, data):
+    assert act(panel, url, data).startswith("erro")
+    with db_session() as session:
+        assert session.query(PersonalToken).count() == 0  # senão sairia um token que nunca vence
+
+
+# ------------------------------------------------------- cópia de segurança
+def test_fazer_copia_agora(panel):
+    page = panel.get("/sistema").text
+    assert "Ainda não foi feita nenhuma" in page
+    assert act(panel, "/sistema/copia").startswith("ok: Cópia de segurança feita.")
+    assert "em dia" in panel.get("/sistema/copia").text
+    health = panel.get("/saude")
+    assert health.json()["copia_seguranca"]["situacao"] == "em_dia"
+    assert str(panel.services.settings.data_dir) not in health.text  # esta página é pública
+    [row] = audited("copia_seguranca")
+    assert (row.username, row.result) == ("diretora", "ok")
+
+
+def test_so_quem_cuida_do_sistema_mexe_na_copia(app_client):
+    make_user("joana", "admin")
+    login(app_client, "joana")
+    csrf = csrf_from(app_client.get("/").text)
+    assert app_client.get("/sistema/copia").status_code == 403
+    for path in ("/sistema/copia", "/sistema/copia/pasta"):
+        response = app_client.post(path, data={"csrf": csrf, "copia_segunda_pasta": "C:\\x"})
+        assert response.status_code == 403
+    assert not backup.database_copies(app_client.services.settings.data_dir / "copias")
+
+
+def test_segunda_pasta_com_problema_aparece_e_some_quando_volta(panel, tmp_path):
+    drive = tmp_path / "pendrive"
+    saved = act(panel, "/sistema/copia/pasta", {"copia_segunda_pasta": f'"{drive}"'})  # o Windows copia com aspas
+    assert saved.startswith("ok: Segunda pasta salva. Cópia de segurança feita.")
+    assert "mesmo disco" in panel.get("/sistema").text  # o pendrive de mentira está no mesmo disco
+    # o pendrive some
+    (drive / backup.SECOND_NAME).rename(tmp_path / "guardada")
+    drive.rmdir()
+    drive.write_bytes(b"no lugar da pasta")
+    assert act(panel, "/sistema/copia").startswith("erro") and "pendrive" in panel.get("/sistema").text
+    assert panel.get("/saude").json()["copia_seguranca"]["situacao"] == "falhou"
+    assert "Cópia de segurança" in panel.get("/painel/estado").text
+    assert backup.database_copies(panel.services.settings.data_dir / "copias")  # a deste disco saiu mesmo assim
+    # e volta
+    drive.unlink()
+    assert act(panel, "/sistema/copia").startswith("ok")
+    assert "Cópia de segurança" not in panel.get("/painel/estado").text
+
+
+@pytest.mark.parametrize(("folder", "message"), [
+    ("Copia", "caminho completo"), ("{data}", "fora das pastas"), ("{media}\\artes", "fora das pastas"),
+    ("{file}\\x", "Não consegui gravar")])
+def test_segunda_pasta_ruim_e_recusada_na_hora(panel, tmp_path, folder, message):
+    settings = panel.services.settings
+    file = tmp_path / "arquivo.txt"
+    file.write_bytes(b"x")
+    text = folder.format(data=settings.data_dir, media=settings.media_dir, file=file)
+    assert message in act(panel, "/sistema/copia/pasta", {"copia_segunda_pasta": text})
+    assert settings_store.system().copia_segunda_pasta == ""
 
 
 # ------------------------------------------------------------------- usuários

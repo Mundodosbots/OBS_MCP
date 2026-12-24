@@ -141,9 +141,9 @@ async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> typ
         if tool.needs_confirmation(args):
             store = services.confirmations
             validated = args.model_dump(mode="json")
-            if not (getattr(args, "confirmado", False) and store.consume(principal, name, validated)):
-                detail, question = await tool.confirm(tctx, args) if tool.confirm else (name, f"Vou executar {name}. Posso?")
-                store.request(principal, name, validated)
+            detail, question = await tool.confirm(tctx, args) if tool.confirm else (name, f"Vou executar {name}. Posso?")
+            if not (getattr(args, "confirmado", False) and store.consume(principal, name, validated, question)):
+                store.request(principal, name, validated, question)
                 _audit("pendente", detail)
                 return _text(
                     f"AÇÃO PENDENTE (ainda NÃO executada): {detail}.\n"

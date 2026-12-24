@@ -33,7 +33,7 @@ def restore(settings: Settings, origin: str = "") -> list[str]:
     Devolve o resumo do que foi feito."""
     copy = _find_copy(Path(origin) if origin else backup.primary_root(settings))
     current = backup.database_file(settings)
-    current.parent.mkdir(parents=True, exist_ok=True)
+    settings.ensure_dirs()
     _require_stopped(current)
     partial = current.with_name(current.name + backup.PARTIAL)
     partial.unlink(missing_ok=True)
@@ -57,6 +57,8 @@ def restore(settings: Settings, origin: str = "") -> list[str]:
             users, sponsors, shown = (conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                                       for table in ("users", "sponsors", "display_log"))
         aside = _swap(partial, current)
+    except OSError as exc:  # disco cheio, pendrive tirado no meio...
+        raise BackupError(f"Não consegui copiar os arquivos ({backup.reason(exc)}). Nada foi trocado.") from exc
     finally:
         partial.unlink(missing_ok=True)
     summary = [

@@ -11,9 +11,14 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import Engine, event
 
+from app import ops
+from app.arts import service as arts
 from app.db.base import Base
 from app.db.migrate import upgrade_to_head
-from app.db.session import get_engine
+from app.db.models import Art, DisplayLog
+from app.db.session import db_session, get_engine
+from app.sponsors import service as sponsors
+from app.timeutil import now_local
 
 
 def tables(path) -> set[str]:
@@ -54,3 +59,29 @@ def test_atualizacao_espera_o_servico_antigo_terminar_de_gravar(tmp_path):
     upgrade_to_head(f"sqlite:///{path.as_posix()}")
     release.join()
     assert "sponsors" in tables(path)
+
+
+def test_numero_de_patrocinador_excluido_nao_volta(env):
+    """O comprovante de exibições é guardado por número: um patrocinador novo não pode herdar as do antigo."""
+    old = sponsors.create_sponsor({"name": "Mercado Exemplo"})
+    with db_session() as session:
+        session.add(DisplayLog(kind="patrocinador", sponsor_id=old.id, sponsor_name=old.name, result="exibido"))
+    sponsors.delete_sponsor(old.id)
+    new = sponsors.create_sponsor({"name": "Padaria Exemplo"})
+    today = now_local().date()
+    assert ops.display_history(today, today, sponsor_id=new.id) == ([], {})
+    assert ops.display_history(today, today, sponsor_id=old.id)[1] == {"exibido": 1}
+
+
+def test_numero_de_arte_excluida_nao_volta(env):
+    """O Claude cita as artes pelo número ("arte:12"): depois de excluída, ele não pode virar outra imagem."""
+    def add() -> int:
+        with db_session() as session:
+            art = Art(name="Natal", kind="imagem", origin="criada", file_path="")
+            session.add(art)
+            session.flush()
+            return art.id
+
+    first = add()
+    arts.delete_art(first)
+    assert add() != first

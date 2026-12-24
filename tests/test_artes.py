@@ -76,7 +76,7 @@ async def test_link_interno_e_recusado_sem_conectar(url):
 
 
 async def test_download_usa_o_ip_conferido_e_confere_redirecionamento(monkeypatch):
-    names = {"fotos.exemplo.com": ["104.16.132.229"], "malandro.exemplo.com": ["10.0.0.9"]}
+    names = {"fotos.exemplo.com": ["104.16.132.229"], "interno.exemplo.com": ["10.0.0.9"]}
 
     async def resolve(host, _port):
         return names[host]
@@ -87,7 +87,7 @@ async def test_download_usa_o_ip_conferido_e_confere_redirecionamento(monkeypatc
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.url.host, request.headers["host"], request.extensions["sni_hostname"]))
         if request.url.path == "/interno":
-            return httpx.Response(302, headers={"Location": "https://malandro.exemplo.com/x.png"})
+            return httpx.Response(302, headers={"Location": "https://interno.exemplo.com/x.png"})
         return httpx.Response(200, content=b"x" * 500)
 
     transport = httpx.MockTransport(handler)

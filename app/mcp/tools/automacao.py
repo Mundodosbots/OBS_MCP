@@ -223,11 +223,12 @@ class Historico(BaseModel):
 async def historico_exibicoes(_ctx: ToolCtx, args: Historico) -> dict:
     start = args.data_inicio or now_local().date()
     end = args.data_fim or start
-    rows = ops.display_history(start=start, end=end, sponsor_id=args.patrocinador_id, kind=args.tipo, limit=args.limite)
-    resumo: dict[str, int] = {}
-    for row in rows:
-        resumo[row["resultado"]] = resumo.get(row["resultado"], 0) + 1
-    return {"periodo": f"{start.isoformat()} a {end.isoformat()}", "resumo": resumo, "exibicoes": rows}
+    rows, totals = ops.display_history(start, end, sponsor_id=args.patrocinador_id, kind=args.tipo, limit=args.limite)
+    total = sum(totals.values())
+    reply = {"periodo": f"{start.isoformat()} a {end.isoformat()}", "total": total, "resumo": totals}
+    if total > len(rows):
+        reply["aviso"] = f"A lista traz só as {len(rows)} mais recentes. O total e o resumo contam todas."
+    return {**reply, "exibicoes": rows}
 
 
 # -------------------------------------------------------------- configuração

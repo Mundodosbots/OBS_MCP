@@ -340,9 +340,9 @@ class FuncaoObs(BaseModel):
     confirmado: bool = CONFIRM_FIELD
 
 
-async def _confirm_raw(_ctx: ToolCtx, args: FuncaoObs) -> tuple[str, str]:
+async def _confirm_raw(ctx: ToolCtx, args: FuncaoObs) -> tuple[str, str]:
     policy.check_allowed(args.pedido)
-    data = json.dumps(mask_data(args.dados), ensure_ascii=False)
+    data = json.dumps(mask_data(await control.with_names(ctx.services, args.dados)), ensure_ascii=False)
     return ask(f"{policy.HIGH_IMPACT.get(args.pedido, 'executar um comando avançado no OBS')} ({args.pedido} {data[:300]})")
 
 

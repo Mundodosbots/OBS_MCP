@@ -287,7 +287,7 @@ async def image_file(media_dir: Path, value: str) -> str:
 
 def _copy_art(art_id: str, folder: Path, stamp: str) -> Path:
     """Cópia própria: excluir a arte da biblioteca não apaga a imagem que está em uso no OBS."""
-    if not art_id.isdigit():
+    if not (art_id.isdecimal() and len(art_id) < 10):
         raise ObsError("Use arte: e o número, por exemplo arte:12.")
     try:
         art = arts.get_art(int(art_id))
@@ -450,6 +450,22 @@ async def remove_source(services: Services, ref: str) -> str:
 
 
 # ----------------------------------------------------------- pedido avançado
+async def with_names(services: Services, data: dict[str, Any]) -> dict[str, Any]:
+    """Os campos de um pedido com o nome ao lado de cada identificador do OBS, para quem vai responder sim ou não."""
+    state = services.obs.state
+    names = {thing.uuid: thing.name for thing in (*state.scenes, *state.sources)}
+    shown = {key: f"{names[value]} ({value})" if isinstance(value, str) and value in names else value
+             for key, value in data.items()}
+    if "sceneItemId" in data:
+        scene = {key: data[key] for key in ("sceneName", "sceneUuid") if key in data}
+        try:
+            item = await services.obs.call("GetSceneItemSource", **scene, sceneItemId=data["sceneItemId"])
+            shown["sceneItemId"] = f"{item['sourceName']} ({data['sceneItemId']})"
+        except ObsError:
+            pass  # não existe: quem responde é o OBS, na hora de executar
+    return shown
+
+
 async def raw_request(services: Services, name: str, data: dict[str, Any]) -> dict[str, Any]:
     """Qualquer pedido do obs-websocket, menos os que mostram a chave da transmissão ou gravam arquivo no PC."""
     policy.check_allowed(name)

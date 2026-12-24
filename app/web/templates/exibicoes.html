@@ -21,8 +21,9 @@
   <button type="submit">Filtrar</button>
 </form>
 <section class="card">
-  <p class="pill-list"><b>{{ rows|length }}</b> registro(s)
+  <p class="pill-list"><b>{{ total }}</b> registro(s)
     {% for resultado, quantos in resumo.items() %}<span class="badge {{ CORES.get(resultado, 'warn') }}">{{ resultado }}: {{ quantos }}</span>{% endfor %}</p>
+  {% if total > rows|length %}<p class="muted">Aqui aparecem só as {{ rows|length }} mais recentes. A soma acima e a planilha têm todas.</p>{% endif %}
   <div class="table-wrap">
   <table>
     <tr><th>Início</th><th>Fim</th><th>O quê</th><th>Origem</th><th>Programa</th><th>Resultado</th></tr>

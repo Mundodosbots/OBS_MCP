@@ -21,6 +21,7 @@ from app.web.deps import (
     UPLOAD_ROUTE,
     BadUpload,
     client_ip,
+    number,
     read_upload,
     redirect,
     render,
@@ -104,9 +105,10 @@ async def arts_upload(request: Request, principal: Principal = Depends(ALLOWED))
 @router.post("/artes/{art_id}/usar")
 async def arts_use(art_id: int, request: Request, principal: Principal = Depends(ALLOWED)) -> Response:
     async def work(d: dict[str, str]) -> str:
-        if not d.get("patrocinador", "").isdigit():
+        sponsor = number(d.get("patrocinador"))
+        if sponsor is None:
             raise arts.ArtError("Escolha o patrocinador.")
-        return await arts.use_in_sponsor(art_id, int(d["patrocinador"]), as_logo=d.get("como") == "logo")
+        return await arts.use_in_sponsor(art_id, sponsor, as_logo=d.get("como") == "logo")
 
     return await run_action(request, principal, "usar_arte_no_patrocinador", work, back="/artes")
 

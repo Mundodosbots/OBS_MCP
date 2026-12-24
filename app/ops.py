@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import settings_store
 from app.arts.service import ArtError
@@ -114,20 +114,21 @@ def sponsor_dict(sponsor: Sponsor) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------- histórico
-def display_history(*, start: date | None = None, end: date | None = None, sponsor_id: int | None = None,
-                    kind: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
-    tz = local_tz()
+def display_history(start: date, end: date, *, sponsor_id: int | None = None, kind: str | None = None,
+                    limit: int | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """As exibições do período, da mais nova para a mais velha (até `limit`), e quantas houve de cada resultado (todas)."""
+    midnight, tz = datetime.min.time(), local_tz()
+    end = min(end, date.max - timedelta(days=1))
+    where = [DisplayLog.started_at >= datetime.combine(start, midnight, tz),
+             DisplayLog.started_at < datetime.combine(end + timedelta(days=1), midnight, tz)]
+    if sponsor_id is not None:
+        where.append(DisplayLog.sponsor_id == sponsor_id)
+    if kind:
+        where.append(DisplayLog.kind == kind)
     with db_session() as session:
-        query = select(DisplayLog).order_by(DisplayLog.started_at.desc())
-        if start:
-            query = query.where(DisplayLog.started_at >= datetime.combine(start, datetime.min.time(), tz))
-        if end:
-            query = query.where(DisplayLog.started_at < datetime.combine(end + timedelta(days=1), datetime.min.time(), tz))
-        if sponsor_id:
-            query = query.where(DisplayLog.sponsor_id == sponsor_id)
-        if kind:
-            query = query.where(DisplayLog.kind == kind)
-        rows = list(session.scalars(query.limit(limit)))
+        rows = list(session.scalars(select(DisplayLog).where(*where).order_by(DisplayLog.started_at.desc()).limit(limit)))
+        totals = {result: count for result, count in session.execute(
+            select(DisplayLog.result, func.count()).where(*where).group_by(DisplayLog.result))}
     return [{
         "id": r.id,
         "inicio": to_local(r.started_at).strftime("%d/%m/%Y %H:%M:%S"),
@@ -140,7 +141,7 @@ def display_history(*, start: date | None = None, end: date | None = None, spons
         "resultado": r.result,
         "motivo": r.reason or None,
         "duracao_s": r.duration_s,
-    } for r in rows]
+    } for r in rows], totals
 
 
 # ------------------------------------------------------------- configurações

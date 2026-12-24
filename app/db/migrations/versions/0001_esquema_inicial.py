@@ -32,7 +32,8 @@ def upgrade() -> None:
     sa.Column('parent_id', sa.Integer(), nullable=True),
     sa.Column('created_by', sa.String(length=64), nullable=False),
     sa.Column('created_at', app.db.base.UTCDateTime(), nullable=False),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_arts'))
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_arts')),
+    sqlite_autoincrement=True
     )
     op.create_table('audit_log',
     sa.Column('id', sa.Integer(), nullable=False),
@@ -156,7 +157,8 @@ def upgrade() -> None:
     sa.Column('show_count', sa.Integer(), nullable=False),
     sa.Column('aside_until', app.db.base.UTCDateTime(), nullable=True),
     sa.Column('last_failure', sa.Text(), nullable=False),
-    sa.PrimaryKeyConstraint('id', name=op.f('pk_sponsors'))
+    sa.PrimaryKeyConstraint('id', name=op.f('pk_sponsors')),
+    sqlite_autoincrement=True
     )
     with op.batch_alter_table('sponsors', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_sponsors_slug'), ['slug'], unique=True)

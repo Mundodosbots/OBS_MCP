@@ -124,6 +124,12 @@ def require(*permissions: str) -> Callable[[Request], Awaitable[Principal]]:
     return dependency
 
 
+def number(text: str | None) -> int | None:
+    """Número que veio do endereço da página ou de um formulário. O que não for um número normal conta como vazio."""
+    text = (text or "").strip()
+    return int(text) if text.isdecimal() and len(text) < 10 else None
+
+
 def first_allowed_page(principal: Principal) -> str | None:
     return next((href for href, _label, permissions in NAV if any(principal.has(p) for p in permissions)), None)
 

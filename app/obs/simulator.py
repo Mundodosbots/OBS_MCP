@@ -667,6 +667,10 @@ class SimulatedObs:
             raise SimError(602, "The specified source is not a group. (Is scene)")
         return self.r_GetSceneItemList(d)
 
+    def r_GetSceneItemSource(self, d: dict) -> dict:
+        source = (self.inputs | self.scenes)[self._item(d)[1].source]
+        return {"sourceName": source.name, "sourceUuid": source.uuid}
+
     def r_CreateSceneItem(self, d: dict) -> dict:
         scene, source = self._scene(d), self._source(d)
         return {"sceneItemId": self.add_item(scene, source.uuid, d.get("sceneItemEnabled", True)).id}

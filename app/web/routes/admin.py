@@ -33,14 +33,15 @@ from app.sponsors import service as sponsors
 from app.timeutil import now_local, now_utc
 from app.urls import mcp_resource
 from app.web.actions import run_action
-from app.web.deps import EXPIRED, is_https, not_found, redirect, render, require, verify_csrf
+from app.web.deps import EXPIRED, is_https, not_found, number, redirect, render, require, verify_csrf
 
 router = APIRouter()
 
 HISTORY, USERS, TOKENS = require("auditoria"), require("usuarios"), require("tokens_proprios")
 ROLES = (ROLE_OPERATOR, ROLE_ADMIN, ROLE_SUPERADMIN)
 NEW_TOKEN_COOKIE = "obs_novo_token"
-AUDIT_PAGE = 100
+HISTORY_ROWS, AUDIT_PAGE = 1000, 100
+MAX_TOKEN_DAYS = 3650
 
 
 # ---------------------------------------------------------------- exibições
@@ -53,10 +54,9 @@ def _day(value: str | None, default: date) -> date:
 
 def _filters(request: Request) -> dict[str, Any]:
     q, today = request.query_params, now_local().date()
-    sponsor = q.get("patrocinador", "")
     return {
         "start": _day(q.get("inicio"), today - timedelta(days=6)), "end": _day(q.get("fim"), today),
-        "sponsor_id": int(sponsor) if sponsor.isdecimal() else None,
+        "sponsor_id": number(q.get("patrocinador")),
         "kind": q["tipo"] if q.get("tipo") in ("noticia", "patrocinador") else None,
     }
 
@@ -64,12 +64,9 @@ def _filters(request: Request) -> dict[str, Any]:
 @router.get("/exibicoes")
 async def history_page(request: Request, _p: Principal = Depends(HISTORY)) -> Response:
     chosen = _filters(request)
-    rows = ops.display_history(**chosen, limit=1000)
-    summary: dict[str, int] = {}
-    for row in rows:
-        summary[row["resultado"]] = summary.get(row["resultado"], 0) + 1
+    rows, totals = await run_in_threadpool(ops.display_history, **chosen, limit=HISTORY_ROWS)
     return render(request, "exibicoes.html", rows=rows, filtro=chosen, patrocinadores=sponsors.list_sponsors(),
-                  resumo=summary, query=str(request.url.query))
+                  resumo=totals, total=sum(totals.values()), query=str(request.url.query))
 
 
 def _cell(value: Any) -> str:
@@ -81,16 +78,21 @@ def _cell(value: Any) -> str:
 @router.get("/exibicoes.csv")
 async def history_csv(request: Request, _p: Principal = Depends(HISTORY)) -> Response:
     chosen = _filters(request)
+    name = f"exibicoes_{chosen['start']}_{chosen['end']}.csv"
+    return Response(await run_in_threadpool(_spreadsheet, chosen), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _spreadsheet(chosen: dict[str, Any]) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer, delimiter=";")
     columns = ("inicio", "fim", "tipo", "origem", "item", "patrocinador", "programa", "resultado", "motivo")
     writer.writerow([*columns, "duracao_s"])
-    for row in reversed(ops.display_history(**chosen, limit=5000)):
+    rows, _totals = ops.display_history(**chosen)
+    for row in reversed(rows):
         seconds = "" if row["duracao_s"] is None else f"{row['duracao_s']:.1f}".replace(".", ",")
         writer.writerow([*(_cell(row[column]) for column in columns), seconds])
-    name = f"exibicoes_{chosen['start']}_{chosen['end']}.csv"
-    return Response(buffer.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",  # BOM: acentos no Excel
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return buffer.getvalue().encode("utf-8-sig")  # BOM: o Excel abre com os acentos certos
 
 
 # ----------------------------------------------------------------- usuários
@@ -201,7 +203,10 @@ async def token_create(request: Request, principal: Principal = Depends(TOKENS))
     form = await request.form()
     if not verify_csrf(request, form):
         return redirect("/tokens", erro=EXPIRED)
-    days = str(form.get("validade_dias", "")).strip()
+    text = str(form.get("validade_dias", "")).strip()
+    days = number(text)
+    if text and not (days and days <= MAX_TOKEN_DAYS):
+        return redirect("/tokens", erro=f"A validade é um número de 1 a {MAX_TOKEN_DAYS} dias, ou em branco.")
     chosen = _permissions(form) if form.get("restringir") == "1" else None
     if chosen == []:
         return redirect("/tokens", erro="Marque pelo menos uma permissão, ou não restrinja.")
@@ -210,7 +215,7 @@ async def token_create(request: Request, principal: Principal = Depends(TOKENS))
         with db_session() as session:
             raw, _token = tokens.create_personal_token(
                 session, user=session.get(User, principal.user_id), name=str(form.get("nome", "")), permissions=chosen,
-                expires_at=now_utc() + timedelta(days=min(int(days), 3650)) if days.isdecimal() and int(days) else None)
+                expires_at=now_utc() + timedelta(days=days) if days else None)
             return raw
 
     try:
@@ -259,7 +264,7 @@ async def token_revoke(token_id: int, request: Request, principal: Principal = D
 @router.get("/auditoria")
 async def audit_page(request: Request, _p: Principal = Depends(HISTORY)) -> Response:
     q = {name: value.strip() for name, value in request.query_params.items() if value.strip()}
-    page = max(int(q["pagina"]), 1) if q.get("pagina", "").isdecimal() else 1
+    page = number(q.get("pagina")) or 1
     query = select(AuditLog).order_by(AuditLog.id.desc())
     for name, column in (("origem", AuditLog.source), ("resultado", AuditLog.result)):
         if name in q:
