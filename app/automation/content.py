@@ -118,12 +118,18 @@ def sponsor_scene(obs: ObsService, item: Sponsor) -> Scene:
     return scene
 
 
-async def _operator_scene(obs: ObsService, camera: Scene, item: Sponsor) -> Material:
-    """A cena é do operador: não se mexe nela. Se faltar o som da rádio, não vai ao ar."""
+async def ready_scene(obs: ObsService, camera: Scene, item: Sponsor) -> Scene:
+    """A cena do patrocinador, se puder ir ao ar: sem o som da rádio, não vai."""
     scene = sponsor_scene(obs, item)
     if missing := await sound.missing(obs, camera.uuid, scene.uuid):
         names = ", ".join(source.name for source in missing)
         raise MaterialError(f"a cena '{scene.name}' está sem o som da rádio ({names}): use 'Levar o som da rádio para a cena'")
+    return scene
+
+
+async def _operator_scene(obs: ObsService, camera: Scene, item: Sponsor) -> Material:
+    """A cena é do operador: não se mexe nela."""
+    scene = await ready_scene(obs, camera, item)
     own = await _own_sources(obs, camera, scene)
     muted: list[str] = []
     if settings_store.automation().patrocinador_sem_som:

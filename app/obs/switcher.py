@@ -13,10 +13,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from app.obs.client import ObsError, ObsOffline, ObsRequestError
+from app.obs.client import ObsError, ObsRequestError
 from app.obs.items import shown_sources
 from app.obs.service import ObsService
-from app.obs.state import ObsState, Scene
+from app.obs.state import Scene
 from app.settings_store import TransitionConfig
 
 log = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ class Switcher:
         loop = asyncio.get_running_loop()
         async with self._lock:
             await self._settled()
-            state = await self._read()
+            state = await self.obs.fresh()
             if state.program == scene and not state.studio_mode:
                 return CutResult(scene, loop.time())
             setup = OperatorSetup(preview=state.preview.uuid if state.preview and give_back_preview else "")
@@ -105,7 +105,7 @@ class Switcher:
                     await self._choose(scene, transition, setup, state.transition, remember)
                     if transition.tipo == "fade":
                         steps.append(("SetCurrentSceneTransitionDuration", {"transitionDuration": transition.duracao_ms}))
-                if only_from is not None and (program := (await self._read()).program) != only_from:
+                if only_from is not None and (program := (await self.obs.fresh()).program) != only_from:
                     raise OperatorTookOver(program)
                 self.obs.detector.expect(scene.uuid)
                 ended = self.obs.transition_end
@@ -119,12 +119,6 @@ class Switcher:
                 await self.give_back(setup, swapped=(before, scene))
                 remember(None)
             return CutResult(before, at)
-
-    async def _read(self) -> ObsState:
-        state = await self.obs.refresh()
-        if not state.connected:
-            raise ObsOffline(state.error or "Sem conexão com o OBS.")
-        return state
 
     @staticmethod
     async def _wait(ended: asyncio.Event, timeout_s: float) -> None:
@@ -209,7 +203,7 @@ class Switcher:
         é preciso pedir primeiro a cena que está mesmo na tela e depois a que o operador queria.
         """
         await self._settled()
-        claimed = (await self._read()).program
+        claimed = (await self.obs.fresh()).program
         if claimed is None or claimed == target or await self.on_screen(claimed, instead_of=target):
             return
         log.warning("O OBS ignorou o corte para '%s' no meio da transição; refazendo", claimed.name)

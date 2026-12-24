@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Sequence
-from typing import TypeVar
+from typing import Protocol, TypeVar
 
 from app import settings_store
 from app.obs.client import ObsError
 from app.obs.state import ObsState, Scene, Source
 from app.settings_store import CameraRole, ObsRef, RolesConfig
 
-T = TypeVar("T", Scene, Source)
+
+class Named(Protocol):
+    @property
+    def uuid(self) -> str: ...
+    @property
+    def name(self) -> str: ...
+
+
+T = TypeVar("T", bound=Named)
+
 # Papéis das cenas que o sistema cria e, de cada uma, o final do nome de uma fonte que só ele cria dentro dela.
 SYSTEM_ROLES = {"noticia": "arte", "patrocinio": "vídeo", "card": "arte", "gc": "página"}
 
@@ -22,7 +31,7 @@ def fold(text: str) -> str:
     return "".join(c for c in normalized if not unicodedata.combining(c)).casefold().strip()
 
 
-def _find(options: Sequence[T], ref: str, what: str) -> T:
+def find(options: Sequence[T], ref: str, what: str) -> T:
     """Aceita uuid, nome exato, nome sem acentos/maiúsculas ou um pedaço que só exista em um."""
     text = ref.strip()
     if not text:
@@ -42,11 +51,11 @@ def _find(options: Sequence[T], ref: str, what: str) -> T:
 
 
 def find_scene(state: ObsState, ref: str) -> Scene:
-    return _find(state.scenes, ref, "cena")
+    return find(state.scenes, ref, "cena")
 
 
 def find_source(state: ObsState, ref: str) -> Source:
-    return _find(state.sources, ref, "fonte")
+    return find(state.sources, ref, "fonte")
 
 
 def scene_of(state: ObsState, ref: ObsRef) -> Scene | None:

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from app.obs.client import ObsError
+
 FOLDER = Path(__file__).resolve().parents[2] / "layouts"
 IMAGE_FIELDS = {"imagem", "logo"}  # valem o caminho de um arquivo deste PC
 SIZE = (1920, 1080)
@@ -28,7 +30,7 @@ class Layout:
         """Endereço da arte com os campos preenchidos."""
         unknown = sorted(set(values) - set(self.fields))
         if unknown:
-            raise ValueError(f"O layout {self.name} não tem o campo {', '.join(unknown)}. Campos: {', '.join(self.fields)}.")
+            raise ObsError(f"O layout {self.name} não tem o campo {', '.join(unknown)}. Campos: {', '.join(self.fields)}.")
         query = {k: Path(v).resolve().as_uri() if k in IMAGE_FIELDS and v else v for k, v in values.items()}
         return f"{self.path.as_uri()}?{urlencode(query, quote_via=quote)}"
 
@@ -54,7 +56,7 @@ def available() -> dict[str, Layout]:
 def get(name: str) -> Layout:
     options = available()
     if name not in options:
-        raise ValueError(f"Não existe o layout '{name}'. Layouts: {', '.join(options)}.")
+        raise ObsError(f"Não existe o layout '{name}'. Layouts: {', '.join(options)}.")
     return options[name]
 
 

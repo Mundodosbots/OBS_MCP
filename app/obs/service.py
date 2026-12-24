@@ -166,6 +166,13 @@ class ObsService:
         await self._publish(state)
         return state
 
+    async def fresh(self) -> st.ObsState:
+        """O mesmo que `refresh`, mas sem conexão levanta ObsOffline."""
+        state = await self.refresh()
+        if not state.connected:
+            raise ObsOffline(state.error or "Sem conexão com o OBS.")
+        return state
+
     async def _publish(self, state: st.ObsState) -> None:
         previous, self.state = self.state, state
         change = None

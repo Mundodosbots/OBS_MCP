@@ -126,7 +126,7 @@ class AuditLog(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc, index=True)
-    source: Mapped[str] = mapped_column(String(20))  # mcp | painel | automacao | sistema
+    source: Mapped[str] = mapped_column(String(20))  # mcp | painel | automacao | sistema | obs | link
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     username: Mapped[str] = mapped_column(String(64), default="")
     credential: Mapped[str] = mapped_column(String(200), default="")

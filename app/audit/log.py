@@ -8,7 +8,7 @@ from typing import Any
 from app.auth.permissions import Principal
 from app.db.models import AuditLog
 from app.db.session import db_session
-from app.redact import mask_credentials
+from app.redact import mask_credentials, mask_data
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def record(
                     user_id=principal.user_id if principal and principal.user_id else None,
                     username=principal.username if principal else "",
                     credential=(principal.credential_text if principal else "")[:200],
-                    args=_sanitize(args) if args else None,
+                    args=_sanitize(mask_data(args)) if args else None,
                     detail=mask_credentials(detail or "")[:4000],
                     duration_ms=duration_ms,
                     ip=(ip or (principal.ip if principal else ""))[:64],

@@ -15,7 +15,7 @@ from typing import Any
 from app import settings_store
 from app.automation.content import Material, MaterialError
 from app.obs import media, resolver
-from app.obs.client import ObsError, ObsOffline, ObsRequestError
+from app.obs.client import ObsError, ObsRequestError
 from app.obs.gc import GcPublisher
 from app.obs.service import ObsService
 from app.obs.state import ObsState, Scene
@@ -99,9 +99,7 @@ class Airing:
         return leave.at - entry.at
 
     async def _check_picture(self, scene: Scene, camera: Scene) -> None:
-        state = await self.obs.refresh()
-        if not state.connected:
-            raise ObsOffline(state.error)
+        state = await self.obs.fresh()
         if state.program != scene:
             raise OperatorTookOver(state.program)
         if not await self.switcher.on_screen(scene, instead_of=camera):
@@ -137,9 +135,7 @@ class Airing:
             if mark is None:
                 return None
             await self.switcher.idle()  # o corte que estava no meio termina primeiro
-            state = await self.obs.refresh()
-            if not state.connected:
-                raise ObsOffline(state.error or "Sem conexão com o OBS.")
+            state = await self.obs.fresh()
             back = None
             if state.program and state.program.uuid == mark.target:
                 back = camera or self._way_back(state, mark)

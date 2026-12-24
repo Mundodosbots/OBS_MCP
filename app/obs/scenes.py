@@ -68,7 +68,7 @@ async def prepare(obs: ObsService) -> list[str]:
     """Cria no OBS o que faltar das cenas do sistema. Pode repetir à vontade. Devolve o que foi feito."""
     done: list[str] = []
     for role, parts in RECIPES.items():
-        state, roles = await _state(obs), settings_store.roles()
+        state, roles = await obs.fresh(), settings_store.roles()
         scene = resolver.system_scene(state, roles, role)
         created = scene is None
         if scene is None:
@@ -85,13 +85,6 @@ async def prepare(obs: ObsService) -> list[str]:
         elif fixed:
             done.append(f"cena '{scene.name}' consertada ({', '.join(fixed)})")
     return done
-
-
-async def _state(obs: ObsService) -> ObsState:
-    state = await obs.refresh()
-    if not state.connected:
-        raise ObsError(state.error or "Sem conexão com o OBS.")
-    return state
 
 
 async def _create_scene(obs: ObsService, state: ObsState, wanted: str) -> Scene:
@@ -113,7 +106,7 @@ async def ensure_parts(obs: ObsService, scene: Scene, parts: tuple[Part, ...]) -
             below = item.index + 1
             continue
         name = part.name_in(scene.name)
-        existing = (await _state(obs)).source_by_name(name)
+        existing = (await obs.fresh()).source_by_name(name)
         if existing is None:
             made = await obs.call("CreateInput", sceneUuid=scene.uuid, inputName=name, inputKind=part.kind,
                                   inputSettings=part.settings, sceneItemEnabled=False)
@@ -136,7 +129,7 @@ async def ensure_parts(obs: ObsService, scene: Scene, parts: tuple[Part, ...]) -
 
 async def put_gc(obs: ObsService, scene: Scene) -> bool:
     """Põe o GC por cima da cena. Devolve False se ele já estava lá."""
-    gc = resolver.system_scene(await _state(obs), settings_store.roles(), "gc")
+    gc = resolver.system_scene(await obs.fresh(), settings_store.roles(), "gc")
     if gc is None:
         raise ObsError("A cena do GC ainda não existe: use 'Preparar cenas'.")
     if gc == scene:

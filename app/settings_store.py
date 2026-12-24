@@ -143,6 +143,7 @@ KEY_GC = "gc"
 KEY_SYSTEM = "sistema"
 KEY_ENGINE_STATE = "estado_motor"
 KEY_INSERTION = "insercao_no_ar"
+KEY_SOUND_CHECK = "som_medido"
 
 
 def get_raw(key: str, default: Any = None) -> Any:

@@ -23,7 +23,7 @@ WARN_PERCENT, BAD_PERCENT = 1.0, 5.0
 
 @dataclass(frozen=True)
 class StreamHealth:
-    level: str  # fora | ok | atencao | problema
+    level: str  # sem_noticia | fora | ok | atencao | problema
     text: str
     lost_percent: float = 0.0  # quadros perdidos no último minuto
 
@@ -77,6 +77,8 @@ class StreamMonitor:
 
     def health(self) -> StreamHealth:
         stream = self.obs.state.stream
+        if not self.obs.state.connected:
+            return StreamHealth("sem_noticia", "Sem notícia: o OBS não está respondendo")
         if not stream.active:
             return StreamHealth("fora", "Fora do ar")
         if stream.reconnecting:
