@@ -76,7 +76,7 @@ async def prepare(obs: ObsService) -> list[str]:
         ref: ObsRef = getattr(roles, role)
         if (ref.uuid, ref.nome) != (scene.uuid, scene.name):
             ref.uuid, ref.nome = scene.uuid, scene.name
-            settings_store.save(settings_store.KEY_ROLES, roles)
+            settings_store.save(settings_store.KEY_ROLES, roles, changed={role})
         fixed = [part.suffix for part in await ensure_parts(obs, scene, parts)]
         if role != "gc" and await put_gc(obs, scene):
             fixed.append("GC")

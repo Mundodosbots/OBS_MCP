@@ -2,24 +2,45 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import shutil
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from argon2 import PasswordHasher
 from PIL import Image
+
+from app.auth import passwords
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SENHA_OBS = "senha-do-obs-simulado"
+REAL_HASHER = passwords._hasher  # o custo de produção (conferido em test_acesso.py)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cheap_passwords():
+    """Argon2 é lento de propósito. Nos testes, o mesmo algoritmo com o custo mínimo."""
+    passwords._hasher = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+    passwords._DUMMY_HASH = passwords._hasher.hash("senha-ficticia")
+
+
+@pytest.fixture(scope="session")
+def ready_database(tmp_path_factory) -> Path:
+    """Banco vazio já migrado. Cada teste ganha uma cópia: migrar do zero em cada um demoraria muito mais."""
+    from app.db.migrate import upgrade_to_head
+
+    path = tmp_path_factory.mktemp("banco") / "pronto.db"
+    upgrade_to_head(f"sqlite:///{path.as_posix()}")
+    return path
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
-    """Ambiente isolado: pastas temporárias, banco novo e migrado, cache de configurações limpo."""
+def env(tmp_path, monkeypatch, ready_database):
+    """Ambiente isolado: pastas temporárias, banco novo, cache de configurações limpo."""
     from app import settings_store
     from app.config import get_settings, reset_settings_cache
-    from app.db.migrate import upgrade_to_head
     from app.db.session import get_engine, init_engine
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
@@ -35,7 +56,7 @@ def env(tmp_path, monkeypatch):
     reset_settings_cache()
     settings = get_settings()
     settings.ensure_dirs()
-    upgrade_to_head(settings.effective_database_url)
+    shutil.copyfile(ready_database, settings.data_dir / "obs_agente.db")
     init_engine(settings.effective_database_url)
     settings_store.clear_cache()
     yield settings

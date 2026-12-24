@@ -150,7 +150,7 @@ def configure_automation(changes: dict[str, Any]) -> AutomationConfig:
         cfg = AutomationConfig.model_validate(current)
     except ValidationError as exc:
         raise OpError(f"Nada foi salvo. {explain(exc)}.") from exc
-    settings_store.save(settings_store.KEY_AUTOMATION, cfg)
+    settings_store.save(settings_store.KEY_AUTOMATION, cfg, changed=changes)
     return cfg
 
 
@@ -159,7 +159,7 @@ async def configure_gc(services: Services, changes: dict[str, Any]) -> str:
         cfg = GcConfig.model_validate(settings_store.gc().model_dump() | changes)
     except ValidationError as exc:
         raise OpError(f"Nada foi salvo. {explain(exc)}.") from exc
-    settings_store.save(settings_store.KEY_GC, cfg)
+    settings_store.save(settings_store.KEY_GC, cfg, changed=changes)
     if await services.gc.publish():
         return "GC atualizado."
     return f"Guardado, mas ainda não chegou na tela: {services.gc.error or services.obs.state.error}"

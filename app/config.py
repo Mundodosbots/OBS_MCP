@@ -85,10 +85,6 @@ class Settings(BaseSettings):
     def logs_dir(self) -> Path:
         return self.data_dir / "logs"
 
-    @property
-    def backups_dir(self) -> Path:
-        return self.data_dir / "backups"
-
     def ensure_dirs(self) -> None:
         for path in (
             self.data_dir,

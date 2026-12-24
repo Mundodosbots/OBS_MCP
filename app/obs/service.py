@@ -28,6 +28,7 @@ from app.obs.client import (
 )
 from app.obs.manual_detector import ManualChange, ManualDetector
 from app.obs.resolver import sync_roles
+from app.tasks import BackgroundTasks
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,8 @@ class ObsService:
         self.in_transition = False
         self.transition_end = asyncio.Event()  # trocado por um novo a cada transição que termina
         self._client: ObsClient | None = None
-        self._task: asyncio.Task | None = None
+        self._tasks = BackgroundTasks()
+        self._started = False
         self._wake = asyncio.Event()
         self._refresh_lock = asyncio.Lock()
         self._meters_lock = asyncio.Lock()
@@ -82,13 +84,12 @@ class ObsService:
 
     # --------------------------------------------------------------- conexão
     async def start(self) -> None:
-        self._task = asyncio.create_task(self._run(), name="obs-conexao")
+        self._started = True
+        self._tasks.spawn(self._run(), "obs-conexao")
 
     async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
+        self._started = False
+        await self._tasks.cancel()
 
     async def reconfigure(self) -> None:
         """Aplica endereço, porta e senha trocados na tela Sistema."""
@@ -96,7 +97,7 @@ class ObsService:
         if new == self.connection:
             return
         self.connection = new
-        if self._task is not None:
+        if self._started:
             await self.stop()
             await self.start()
 

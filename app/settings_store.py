@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import logging
 import threading
+from collections.abc import Collection
 from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -122,7 +123,7 @@ class SystemConfig(BaseModel):
     obs_port: int | None = Field(default=None, ge=1, le=65535)
     obs_password: str = ""
     public_url: str = ""
-    backup_pasta_extra: str = ""  # segunda cópia do banco, de preferência em outro disco
+    copia_segunda_pasta: str = ""  # cópia de segurança em outro disco (ver app/backup.py)
 
     @field_validator("public_url")
     @classmethod
@@ -134,7 +135,7 @@ M = TypeVar("M", bound=BaseModel)
 
 _MISSING = object()
 _cache: dict[str, Any] = {}
-_problems: dict[str, list[str]] = {}
+_reported: dict[str, list[str]] = {}  # campos inválidos já avisados no log
 _lock = threading.Lock()
 
 KEY_AUTOMATION = "automacao"
@@ -145,6 +146,13 @@ KEY_ENGINE_STATE = "estado_motor"
 KEY_INSERTION = "insercao_no_ar"
 KEY_SOUND_CHECK = "som_medido"
 
+SECTIONS: dict[str, tuple[str, type[BaseModel]]] = {
+    KEY_AUTOMATION: ("Automação", AutomationConfig),
+    KEY_ROLES: ("Câmeras e cenas", RolesConfig),
+    KEY_GC: ("GC", GcConfig),
+    KEY_SYSTEM: ("Sistema", SystemConfig),
+}
+
 
 def get_raw(key: str, default: Any = None) -> Any:
     with _lock:
@@ -154,7 +162,7 @@ def get_raw(key: str, default: Any = None) -> Any:
             row = session.get(Setting, key)
             value = _MISSING if row is None or row.value is None else row.value
         with _lock:
-            _cache[key] = value
+            value = _cache.setdefault(key, value)  # se alguém gravou enquanto lia, vale o gravado
     return default if value is _MISSING else copy.deepcopy(value)
 
 
@@ -171,20 +179,15 @@ def set_raw(key: str, value: Any) -> None:
 
 def load(key: str, model: type[M]) -> M:
     """Configuração guardada. Um campo inválido volta ao padrão e os outros continuam valendo."""
-    raw = get_raw(key, {})
-    try:
-        value = model.model_validate(raw)
-        ignored: list[str] = []
-    except ValidationError:
-        value, ignored = _salvage(model, raw)
-    if _problems.get(key, []) != ignored:
-        _problems[key] = ignored
-        if ignored:
-            log.warning("Configuração '%s': campos inválidos ignorados: %s", key, ", ".join(ignored))
+    value, ignored = _valid_part(model, get_raw(key, {}))
+    if _reported.get(key, []) != ignored:
+        _reported[key] = ignored
+        if ignored:  # sem o valor: pode ser a senha do OBS
+            log.warning("Configuração '%s' com valor inválido no banco, vale o padrão em: %s", key, ", ".join(ignored))
     return value
 
 
-def _salvage(model: type[M], raw: dict[str, Any]) -> tuple[M, list[str]]:
+def _valid_part(model: type[M], raw: Any) -> tuple[M, list[str]]:
     """Tira só o que não valida (um item de lista, um campo de dentro) até o resto ser aceito."""
     data = copy.deepcopy(raw)
     ignored: list[str] = []
@@ -214,19 +217,27 @@ def _drop(data: Any, path: tuple[int | str, ...]) -> bool:
     return True
 
 
-def problems() -> dict[str, list[str]]:
-    """Campos guardados que foram ignorados por estarem inválidos (para avisar no painel)."""
-    return {key: list(fields) for key, fields in _problems.items() if fields}
+def problems() -> list[str]:
+    """Campos guardados com valor inválido, que estão valendo o padrão (para avisar no painel)."""
+    return [f"{label}: {field}" for key, (label, model) in SECTIONS.items()
+            for field in _valid_part(model, get_raw(key, {}))[1]]
 
 
-def save(key: str, value: BaseModel) -> None:
-    set_raw(key, value.model_dump(mode="json"))
+def save(key: str, value: BaseModel, *, changed: Collection[str] | None = None) -> None:
+    """Grava a configuração. `changed`: só estes campos mudaram; outro que esteja inválido no banco continua guardado
+    (e avisado no painel), em vez de virar o padrão sem ninguém pedir."""
+    data = value.model_dump(mode="json")
+    raw = get_raw(key, {})
+    if changed is not None and isinstance(raw, dict):
+        invalid = {field.split(".")[0] for field in _valid_part(type(value), raw)[1]}
+        data.update({name: raw[name] for name in invalid.difference(changed) if name in raw})
+    set_raw(key, data)
 
 
 def clear_cache() -> None:
     with _lock:
         _cache.clear()
-        _problems.clear()
+        _reported.clear()
 
 
 def automation() -> AutomationConfig:

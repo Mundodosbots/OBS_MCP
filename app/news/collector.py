@@ -134,13 +134,14 @@ class NewsCollector:
 
     async def run_forever(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
+            minutes = 5
             try:
                 await self.collect_once()
+                minutes = settings_store.automation().coleta_intervalo_min
             except Exception:  # noqa: BLE001
                 log.exception("Erro inesperado na coleta de notícias")
-            interval = settings_store.automation().coleta_intervalo_min * 60
             try:
-                await asyncio.wait_for(stop.wait(), timeout=interval)
+                await asyncio.wait_for(stop.wait(), timeout=minutes * 60)
             except TimeoutError:
                 pass
 

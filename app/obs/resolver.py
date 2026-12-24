@@ -125,7 +125,7 @@ def sync_roles(state: ObsState) -> None:
         if source := source_of(state, camera.janela):
             camera.janela.uuid, camera.janela.nome = source.uuid, source.name
     if roles != before:
-        settings_store.save(settings_store.KEY_ROLES, roles)
+        settings_store.save(settings_store.KEY_ROLES, roles, changed=())
 
 
 def role_problems(state: ObsState, roles: RolesConfig) -> dict[str, str]:

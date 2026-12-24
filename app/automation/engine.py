@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Coroutine
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -37,6 +37,7 @@ from app.obs.service import ObsService
 from app.obs.state import ObsState, Scene
 from app.obs.switcher import DRY_CUT, OperatorTookOver
 from app.sponsors import service as sponsors
+from app.tasks import BackgroundTasks
 from app.timeutil import now_local, now_utc
 
 log = logging.getLogger(__name__)
@@ -119,7 +120,7 @@ class AutomationEngine:
         self._abort_to: Scene | None = None
         self._insertion: asyncio.Task | None = None
         self._loop_task: asyncio.Task | None = None
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks = BackgroundTasks()
         self._retry_at = 0.0
         self._cleaned_at = float("-inf")
         obs.add_manual_listener(self._on_manual_change)
@@ -129,7 +130,7 @@ class AutomationEngine:
     async def start(self) -> None:
         self.airing.load()
         self._restore_mode()
-        self._loop_task = self._spawn(self._loop(), "automacao")
+        self._loop_task = self._tasks.spawn(self._loop(), "automacao")
 
     def _restore_mode(self) -> None:
         """Volta ao modo de antes de o serviço reiniciar, se a configuração deixar, e conta o que aconteceu."""
@@ -158,21 +159,7 @@ class AutomationEngine:
         if self._loop_task is not None:
             self._loop_task.cancel()
         await self._abort_and_wait("o serviço foi encerrado")
-        for task in self._tasks:
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
-
-    def _spawn(self, coro: Coroutine[Any, Any, None], name: str) -> asyncio.Task:
-        """Tarefa de fundo com a referência guardada (senão o Python pode descartá-la) e os erros no log."""
-        task = asyncio.create_task(coro, name=name)
-        self._tasks.add(task)
-        task.add_done_callback(self._finished)
-        return task
-
-    def _finished(self, task: asyncio.Task) -> None:
-        self._tasks.discard(task)
-        if not task.cancelled() and (error := task.exception()) is not None:
-            log.error("A tarefa '%s' parou com erro", task.get_name(), exc_info=error)
+        await self._tasks.cancel()
 
     async def _loop(self) -> None:
         while True:
@@ -376,7 +363,7 @@ class AutomationEngine:
         if not ready:
             if not slot.preparing:
                 slot.last_attempt, slot.preparing = now, True
-                self._spawn(self._prepare(slot), "preparar-noticia")
+                self._tasks.spawn(self._prepare(slot), "preparar-noticia")
             return
         slot.last_attempt = now
         try:
@@ -463,7 +450,7 @@ class AutomationEngine:
         self.current, self._abort_reason, self._abort_to = item, "", None
         self.airing.reached_air = False
         work = self._air_news(item, prepared) if item.kind == "noticia" else self._air_sponsor(item)
-        self._insertion = self._spawn(self._insert(item, work, slot), f"insercao-{item.kind}")
+        self._insertion = self._tasks.spawn(self._insert(item, work, slot), f"insercao-{item.kind}")
 
     async def _insert(self, item: Insertion, work: Awaitable[float], slot: Slot | None) -> None:
         """Exibe, e aconteça o que acontecer volta para a câmera e anota o resultado."""

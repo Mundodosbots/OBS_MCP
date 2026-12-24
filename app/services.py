@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Coroutine
-from typing import Any
 
 import httpx
 
@@ -21,6 +19,7 @@ from app.obs.gc import GcPublisher
 from app.obs.service import ObsService
 from app.obs.stream import StreamMonitor
 from app.obs.switcher import Switcher
+from app.tasks import BackgroundTasks
 from app.timeutil import now_utc
 
 log = logging.getLogger(__name__)
@@ -40,27 +39,21 @@ class Services:
         self.confirmations = ConfirmationStore()
         self.started_at = now_utc()
         self._stop = asyncio.Event()
-        self._tasks: list[asyncio.Task] = []
+        self._tasks = BackgroundTasks()
 
     async def start(self) -> None:
         self._stop.clear()
         await self.engine.start()
         await self.obs.start()
-        for name, work in (("noticias", self.collector.run_forever(self._stop)), ("gc", self.gc.run_forever(self._stop)),
-                           ("manutencao", self._maintenance())):
-            self._run(name, work)
-
-    def _run(self, name: str, work: Coroutine[Any, Any, None]) -> None:
-        self._tasks.append(asyncio.create_task(work, name=name))
+        self._tasks.spawn(self.collector.run_forever(self._stop), "noticias")
+        self._tasks.spawn(self.gc.run_forever(self._stop), "gc")
+        self._tasks.spawn(self._maintenance(), "manutencao")
 
     async def stop(self) -> None:
         """A automação para primeiro: se houver uma inserção no ar, ela ainda precisa do OBS para voltar à câmera."""
         self._stop.set()
         await self.engine.stop()
-        for task in self._tasks:
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
-        self._tasks.clear()
+        await self._tasks.cancel()
         await self.obs.stop()
 
     async def _maintenance(self) -> None:
