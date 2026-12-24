@@ -410,8 +410,8 @@ async def removable_scene(services: Services, ref: str) -> Scene:
     """A cena, se puder ser apagada sem afetar o ar nem a automação."""
     state = await services.obs.fresh()
     scene = resolver.find_scene(state, ref)
-    if role := resolver.role_of(state, settings_store.roles(), scene):
-        raise ObsError(f"A cena '{scene.name}' é usada pelo sistema ({role}) e não pode ser apagada por aqui.")
+    if resolver.role_of(state, settings_store.roles(), scene):
+        raise ObsError(f"A cena '{scene.name}' é usada pelo sistema e não pode ser apagada por aqui.")
     inside = await read_items(services.obs, state.program.uuid) if state.program else []
     if scene == state.program or any(item.uuid == scene.uuid for item in inside):
         raise ObsError(f"A cena '{scene.name}' está no ar: troque de cena antes de apagar.")

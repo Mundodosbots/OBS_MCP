@@ -20,7 +20,7 @@ from app.obs import scenes
 from app.sponsors import service as sponsors
 from app.timeutil import now_utc
 from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema
-from tests.conftest import SENHA_OBS, SENHA_TESTE, act, choose_cameras, csrf_from, login, make_token, make_user
+from tests.conftest import SENHA_OBS, SENHA_TESTE, act, csrf_from, login, make_token, make_user, prepare_obs
 
 PAGES = ["/", "/controle", "/gc", "/noticias", "/patrocinadores", "/patrocinadores/novo", "/patrocinadores/1", "/artes",
          "/automacao", "/exibicoes", "/usuarios", "/usuarios/1", "/usuarios/2", "/tokens", "/auditoria", "/sistema", "/conta",
@@ -36,13 +36,6 @@ def picture(size=(320, 180), color="navy") -> bytes:
 
 def text(html: str) -> str:
     return re.sub(r"\s+", " ", BeautifulSoup(html, "html.parser").get_text(" "))
-
-
-def prepare(client) -> None:
-    """Câmeras escolhidas e cenas do sistema no OBS."""
-    choose_cameras()
-    client.portal.call(scenes.prepare, client.services.obs)
-    client.portal.call(client.services.obs.refresh)
 
 
 def audited(action: str) -> list[AuditLog]:
@@ -322,7 +315,7 @@ def test_primeiros_passos_do_comeco_ao_fim(panel):
 
 
 def test_camera_sem_o_som_da_radio_tem_o_botao_que_resolve(panel):
-    prepare(panel)
+    prepare_obs(panel)
     side = panel.sim.scene("CAM LADO")
     side.items = [i for i in side.items if i.source != panel.sim.input("Áudio da mesa").uuid]
     page = text(panel.get("/painel/primeiros-passos").text)
@@ -333,7 +326,7 @@ def test_camera_sem_o_som_da_radio_tem_o_botao_que_resolve(panel):
 
 # ------------------------------------------------------------------------ GC
 def test_gc_pelo_painel(panel):
-    prepare(panel)
+    prepare_obs(panel)
     data = {"visivel": "1", "letreiro": "1", "programa": "Manhã Exemplo", "apresentador": "Ana", "frase": "Bom dia"}
     assert act(panel, "/gc", data).startswith("ok")
     gc = settings_store.gc()
@@ -392,7 +385,7 @@ def test_arquivo_de_patrocinador_grande_demais(panel, monkeypatch):
 
 
 def test_patrocinador_que_e_uma_cena_sem_o_som_da_radio(panel):
-    prepare(panel)
+    prepare_obs(panel)
     panel.sim.add_input("Banner", "image_source", panel.sim.add_scene("BANNER"))
     panel.portal.call(panel.services.obs.refresh)
     sponsor = sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "cena", "scene_name": "BANNER"})

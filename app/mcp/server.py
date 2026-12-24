@@ -28,6 +28,7 @@ from app.mcp import tools as _tools  # noqa: F401  (registra as tools)
 from app.mcp.registry import TOOLS, ToolCtx, ToolDef, ToolReply
 from app.ops import FRIENDLY_ERRORS
 from app.ratelimit import RateLimiter
+from app.redact import mask_credentials, mask_data
 from app.services import get_services
 from app.urls import mcp_resource_candidates, protected_resource_metadata_url
 from app.validation import explain
@@ -92,20 +93,22 @@ async def handle_list_tools(ctx: Any, _params: Any) -> types.ListToolsResult:
     return types.ListToolsResult(tools=tools)
 
 
-def _text(text: str, *, is_error: bool = False, data: dict | None = None) -> types.CallToolResult:
-    return types.CallToolResult(content=[types.TextContent(text=text)], is_error=is_error, structured_content=data)
+def _text(text: str, *, is_error: bool = False, data: dict | None = None,
+          images: list[tuple[str, str]] | None = None) -> types.CallToolResult:
+    """Toda resposta sai por aqui, sem as senhas que possam estar em nomes, endereços e configurações do OBS."""
+    content: list[Any] = [types.TextContent(text=mask_credentials(text, own_links=False))]
+    content.extend(types.ImageContent(data=b64, mime_type=mime) for b64, mime in images or [])
+    return types.CallToolResult(content=content, is_error=is_error,
+                                structured_content=mask_data(data, own_links=False))
 
 
 def _render(output: Any) -> types.CallToolResult:
     if isinstance(output, ToolReply):
-        content: list[Any] = [types.TextContent(text=output.text)]
-        content.extend(types.ImageContent(data=b64, mime_type=mime) for b64, mime in output.images)
-        return types.CallToolResult(content=content, structured_content=output.data)
+        return _text(output.text, data=output.data, images=output.images)
     if isinstance(output, dict):
+        output = mask_data(output, own_links=False)  # antes de virar texto: depois, a máscara estragaria o JSON
         return _text(json.dumps(output, ensure_ascii=False, indent=2, default=str), data=output)
-    if isinstance(output, list):
-        return _text(json.dumps(output, ensure_ascii=False, indent=2, default=str))
-    return _text(str(output))
+    return _text(output)
 
 
 async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:

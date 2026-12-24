@@ -32,11 +32,14 @@ def _mask_stream(match: re.Match[str]) -> str:
     return f"{scheme}://{host}" if rest == host else f"{scheme}://{host}/{HIDDEN}"
 
 
-def mask_credentials(text: str) -> str:
-    """Devolve o texto sem usuário, senha, chave ou caminho de endereços de streaming."""
+def mask_credentials(text: str, *, own_links: bool = True) -> str:
+    """Devolve o texto sem usuário, senha, chave ou caminho de endereços de streaming.
+
+    `own_links=False` deixa os links temporários do sistema: é o caso da resposta a quem acabou de pedir um."""
     if not text:
         return text
-    text = _OWN_LINK.sub(lambda m: m.group(1) + HIDDEN, text)
+    if own_links:
+        text = _OWN_LINK.sub(lambda m: m.group(1) + HIDDEN, text)
     if "://" not in text and "=" not in text:
         return text
     text = _STREAM_URL.sub(_mask_stream, text)
@@ -48,13 +51,14 @@ def mask_credentials(text: str) -> str:
 _SECRET_KEYS = {"key", "stream_key", "streamkey", "password", "passphrase", "passwd", "bearer_token", "token", "secret", "senha"}
 
 
-def mask_data(value: Any) -> Any:
+def mask_data(value: Any, *, own_links: bool = True) -> Any:
     """O mesmo que `mask_credentials`, para dicionários e listas inteiros (respostas do OBS)."""
     if isinstance(value, dict):
-        return {k: HIDDEN if v and str(k).lower() in _SECRET_KEYS else mask_data(v) for k, v in value.items()}
+        return {k: HIDDEN if v and str(k).lower() in _SECRET_KEYS else mask_data(v, own_links=own_links)
+                for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [mask_data(v) for v in value]
-    return mask_credentials(value) if isinstance(value, str) else value
+        return [mask_data(v, own_links=own_links) for v in value]
+    return mask_credentials(value, own_links=own_links) if isinstance(value, str) else value
 
 
 def has_hidden(value: Any) -> bool:

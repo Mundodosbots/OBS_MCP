@@ -22,27 +22,9 @@ from app.services import Services
 from app.settings_store import RolesConfig, TransitionConfig
 from app.sponsors import service as sponsors
 from app.timeutil import local_tz, now_utc
-from tests.conftest import configure, eventually
+from tests.conftest import Gate, configure, eventually
 
 RADIO = "Áudio da mesa"
-
-
-class Gate:
-    """No lugar da espera com a inserção no ar: segura até `release()`."""
-
-    def __init__(self) -> None:
-        self.open, self.waiting = asyncio.Event(), False
-
-    async def __call__(self, seconds: float) -> None:
-        if seconds < 1:
-            await asyncio.sleep(seconds)
-            return
-        self.waiting = True
-        await self.open.wait()
-        self.waiting = False
-
-    def release(self) -> None:
-        self.open.set()
 
 
 @pytest.fixture

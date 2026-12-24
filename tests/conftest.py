@@ -101,12 +101,22 @@ async def obs(sim_env):
     await service.stop()
 
 
-def no_internet() -> httpx.MockTransport:
+@pytest.fixture
+def no_internet(monkeypatch) -> httpx.MockTransport:
+    """Nenhum teste sai para a internet: os feeds não respondem e a foto de uma notícia é sempre a mesma."""
+    from app.news import collector
+
+    async def photo(_url: str, dest: Path) -> Path:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (64, 36), "navy").save(dest)
+        return dest
+
+    monkeypatch.setattr(collector, "download_to_jpeg", photo)
     return httpx.MockTransport(lambda _request: httpx.Response(503))
 
 
 @pytest.fixture
-def app_client(sim_env, env):
+def app_client(sim_env, env, no_internet):
     """O sistema inteiro pela web (painel, MCP e OAuth), com o OBS de mentira conectado e nada configurado ainda."""
     from fastapi.testclient import TestClient
 
@@ -115,10 +125,10 @@ def app_client(sim_env, env):
     from app.services import get_services
 
     reset_all()
-    with TestClient(create_app(news_transport=no_internet())) as client:
+    with TestClient(create_app(news_transport=no_internet)) as client:
         client.services = get_services()
         client.sim = sim_env.sim
-        client.portal.call(client.services.obs.start)
+        client.portal.call(client.services.start)
         client.portal.call(eventually, lambda: client.services.obs.state.connected)
         yield client
 
@@ -132,22 +142,15 @@ def panel(app_client):
 
 
 @pytest.fixture
-async def services(sim_env, env, monkeypatch):
+async def services(sim_env, env, no_internet):
     """O sistema inteiro (menos o painel) ligado ao OBS de mentira, com câmeras escolhidas, cenas prontas e sem internet."""
-    from app.news import collector
     from app.obs import scenes
     from app.services import Services
 
-    async def photo(_url: str, dest: Path) -> Path:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (64, 36), "navy").save(dest)
-        return dest
-
-    monkeypatch.setattr(collector, "download_to_jpeg", photo)
     choose_cameras()
     quick = {"tipo": "fade", "duracao_ms": 60}
     configure(noticia_ativa=False, patrocinador_ativo=False, transicao_entrada=quick, transicao_saida=quick)
-    running = Services(env, news_transport=no_internet())
+    running = Services(env, news_transport=no_internet)
     await running.start()
     await eventually(lambda: running.obs.state.connected)
     await scenes.prepare(running.obs)
@@ -164,12 +167,39 @@ def choose_cameras() -> None:
         cameras=[CameraRole(nome="CAM FRENTE"), CameraRole(nome="CAM LADO")], camera_padrao=ObsRef(nome="CAM FRENTE")))
 
 
+def prepare_obs(client) -> None:
+    """O que os "Primeiros passos" fazem: câmeras escolhidas e cenas do sistema no OBS."""
+    from app.obs import scenes
+
+    choose_cameras()
+    client.portal.call(scenes.prepare, client.services.obs)
+    client.portal.call(client.services.obs.refresh)
+
+
 def configure(**changes: Any) -> None:
     """Muda só estes campos da configuração da automação."""
     from app import settings_store
 
     cfg = settings_store.automation().model_dump() | changes
     settings_store.save(settings_store.KEY_AUTOMATION, settings_store.AutomationConfig.model_validate(cfg))
+
+
+class Gate:
+    """No lugar da espera com a inserção no ar: segura até `release()`."""
+
+    def __init__(self) -> None:
+        self.open, self.waiting = asyncio.Event(), False
+
+    async def __call__(self, seconds: float) -> None:
+        if seconds < 1:
+            await asyncio.sleep(seconds)
+            return
+        self.waiting = True
+        await self.open.wait()
+        self.waiting = False
+
+    def release(self) -> None:
+        self.open.set()
 
 
 async def eventually(check: Callable[[], Any | Awaitable[Any]], timeout_s: float = 10.0) -> Any:

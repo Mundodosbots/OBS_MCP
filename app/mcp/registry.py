@@ -26,7 +26,7 @@ class ToolReply:
     images: list[tuple[str, str]] = field(default_factory=list)  # (base64, mime)
 
 
-Handler = Callable[[ToolCtx, Any], Awaitable[str | dict | list | ToolReply]]
+Handler = Callable[[ToolCtx, Any], Awaitable[str | dict | ToolReply]]
 ConfirmFn = Callable[[ToolCtx, Any], Awaitable[tuple[str, str]]]
 
 
