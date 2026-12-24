@@ -400,7 +400,8 @@ COMO TRAZER O SISTEMA DE VOLTA
 NÃO ESTÃO AQUI:
   - a senha do OBS: o restaurar.ps1 oferece ler de novo a do OBS do PC;
   - o arquivo .env (endereço público, porta) e a chave secreta: o instalador cria de novo;
-  - as cenas do OBS: no OBS, use o menu Coleção de cenas > Exportar e guarde o arquivo junto desta pasta.
+  - as cenas do OBS: no OBS, use o menu Coleção de cenas > Exportar coleção de cenas e guarde o arquivo junto
+    desta pasta.
 
 Quem tem esta pasta tem os dados do sistema. As senhas dos usuários não aparecem (só um código que não dá para
 desfazer). Guarde em lugar seu.

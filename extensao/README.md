@@ -16,7 +16,7 @@ primeira vez. O Claude baixa o Python e o resto sozinho.
 1. Leve o arquivo `obs-controller.mcpb` para o PC do OBS (um pendrive serve). Ele não vem no repositório: é gerado pelo
    comando do fim desta página.
 2. **No OBS:** menu **Ferramentas → Configurações do servidor WebSocket**. Marque **Ativar servidor WebSocket**, deixe
-   **Ativar autenticação** marcado e a porta em 4455. Clique em **Aplicar**.
+   **Habilitar autenticação** marcado e a porta em 4455. Clique em **Aplicar**.
 3. **No Claude:** abra **Configurações → Aplicativo de desktop → Gerenciar** (ao lado de Extensões) **→ Configurações
    avançadas → Instalar Extensão…**, escolha o arquivo e confirme. Em versões mais antigas, o caminho começa em
    **Configurações → Extensões**.
