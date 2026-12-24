@@ -1,0 +1,35 @@
+<!--
+  Modelo do serviço do Windows (WinSW). O instalar.ps1 grava uma cópia dele na pasta "servico" da instalação, com o caminho
+  certo. Não mude a cópia: rode o instalar.ps1 de novo.
+-->
+<service>
+  <id>obs-agente</id>
+  <name>OBS Agente</name>
+  <description>Painel, conector do Claude e modo automatico do OBS Studio.</description>
+
+  <executable>{{RAIZ}}\app\.venv\Scripts\python.exe</executable>
+  <arguments>-m app serve</arguments>
+  <workingdirectory>{{RAIZ}}\app</workingdirectory>
+
+  <env name="OBS_AGENTE_ENV_FILE" value="{{RAIZ}}\.env" />
+  <env name="PYTHONUTF8" value="1" />
+  <env name="PYTHONUNBUFFERED" value="1" />
+  <!-- o sistema já grava data\logs\app.log; aqui ficam só os erros de quando ele nem chega a abrir -->
+  <env name="LOG_TO_CONSOLE" value="false" />
+
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>true</delayedAutoStart>
+
+  <onfailure action="restart" delay="10 sec" />
+  <onfailure action="restart" delay="30 sec" />
+  <onfailure action="restart" delay="60 sec" />
+  <resetfailure>1 hour</resetfailure>
+  <!-- ao parar, o sistema devolve a câmera antes de sair -->
+  <stoptimeout>30 sec</stoptimeout>
+
+  <logpath>{{RAIZ}}\data\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+</service>

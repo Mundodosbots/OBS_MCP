@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     public_url: str = Field(default="", description="Endereço https público do painel, ex.: https://obs.seudominio.com.br")
 
     # Servidor web
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8770
     forwarded_allow_ips: str = "127.0.0.1"
 

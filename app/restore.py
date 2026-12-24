@@ -73,6 +73,19 @@ def restore(settings: Settings, origin: str = "") -> list[str]:
     return summary
 
 
+def find_copies(settings: Settings) -> list[Path]:
+    """Pastas de cópia deste PC e dos discos ligados a ele, a que tem a cópia mais nova primeiro."""
+    roots = {backup.primary_root(settings)}
+    for drive in os.listdrives():
+        for place in (backup.SECOND_NAME, f"*/{backup.SECOND_NAME}"):
+            try:
+                roots.update(Path(drive).glob(place))
+            except OSError:
+                continue  # leitor de cartão vazio, disco com defeito...
+    return sorted((root for root in roots if backup.database_copies(root)),
+                  key=lambda root: backup.database_copies(root)[0].name, reverse=True)
+
+
 def _find_copy(origin: Path) -> Path:
     if origin.is_file():
         return origin

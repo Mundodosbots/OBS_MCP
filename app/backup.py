@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 KEY_BACKUP = "copia_seguranca"  # resultado da última cópia (tabela settings)
 SECOND_NAME = "copia-obs-agente"  # dentro da segunda pasta, o sistema só mexe aqui
-PREFIX = "obs_agente_"
+PREFIX, STAMP = "obs_agente_", "%Y-%m-%d_%H%M%S"  # obs_agente_2026-01-31_030004.db
 PARTIAL = ".parcial"
 TEMPORARY_MEDIA = {"noticias"}  # o sistema baixa de novo
 
@@ -85,6 +85,10 @@ def second_root(folder: str) -> Path:
 def database_copies(root: Path) -> list[Path]:
     """Cópias do banco guardadas, da mais nova para a mais antiga (a data está no nome)."""
     return sorted((root / "banco").glob(f"{PREFIX}*.db"), reverse=True)
+
+
+def made_at(copy: Path) -> datetime:
+    return datetime.strptime(copy.stem, f"{PREFIX}{STAMP}")
 
 
 def media_files(folder: Path) -> dict[Path, os.stat_result]:
@@ -137,7 +141,7 @@ def save_database(database: Path, root: Path) -> list[Path]:
     folder = root / "banco"
     folder.mkdir(parents=True, exist_ok=True)
     require_room(folder, database.stat().st_size)
-    final = folder / f"{PREFIX}{now_local():%Y-%m-%d_%H%M%S}.db"
+    final = folder / f"{PREFIX}{now_local():{STAMP}}.db"
     partial = final.with_name(final.name + PARTIAL)
     try:
         # mode=rw: se o banco não existir, dá erro em vez de "copiar" um banco vazio
@@ -304,7 +308,7 @@ class BackupService:
 
     def _write_readme(self, root: Path) -> None:
         path = root / "LEIA-ME.txt"
-        text = README_TEXT.format(app=REPO_DIR, copia=root)
+        text = README_TEXT.format(app=REPO_DIR)
         if not path.is_file() or path.read_text(encoding="utf-8-sig") != text:
             path.write_text(text, encoding="utf-8-sig")
 
@@ -389,19 +393,12 @@ CÓPIA DE SEGURANÇA DO OBS AGENTE (Rádio 93 FM / Hits Prime)
 
 COMO TRAZER O SISTEMA DE VOLTA
 
-1. Em um PC novo, instale o sistema primeiro (siga o README, "Instalar no PC do OBS").
-2. Abra o PowerShell como administrador e pare o serviço:
-     Stop-Service obs-agente
-3. Traga a cópia de volta (o último endereço é o desta pasta; confira a letra do disco):
-     cd "{app}"
-     .venv\\Scripts\\python.exe -m app restaurar "{copia}"
-4. Ligue o serviço de novo:
-     Start-Service obs-agente
-
-Para voltar a um dia mais antigo, no passo 3 use o arquivo daquele dia, que está na pasta banco.
+1. Em um PC novo, instale o sistema primeiro (siga o README, "Instalar no PC do OBS") e ligue nele o disco desta cópia.
+2. Na pasta {app}\\scripts, clique com o botão direito em restaurar.ps1 e escolha
+   "Executar com o PowerShell". Ele acha as cópias, pergunta de qual pasta e de qual dia, e faz o resto.
 
 NÃO ESTÃO AQUI:
-  - a senha do OBS: se ela foi digitada na tela Sistema, digite de novo depois de trazer a cópia de volta;
+  - a senha do OBS: o restaurar.ps1 oferece ler de novo a do OBS do PC;
   - o arquivo .env (endereço público, porta) e a chave secreta: o instalador cria de novo;
   - as cenas do OBS: no OBS, use o menu Coleção de cenas > Exportar e guarde o arquivo junto desta pasta.
 

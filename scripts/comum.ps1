@@ -1,0 +1,160 @@
+﻿# O que os scripts desta pasta dividem. Feito para o PowerShell 5.1, que já vem no Windows.
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"  # a barra de progresso deixa os downloads muito lentos
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$ServiceId = "obs-agente"
+$FirewallRule = "OBS Agente (painel)"
+$DefaultPort = 8770
+$Shortcut = Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) "Painel do OBS.url"
+
+# WinSW: programa livre que faz o Windows cuidar do sistema como um serviço. O código confere se veio o arquivo certo.
+$WinSWUrl = "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe"
+$WinSWHash = "05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA"
+
+$SystemAccount, $Admins, $Users = "*S-1-5-18", "*S-1-5-32-544", "*S-1-5-32-545"  # iguais em qualquer idioma
+
+function Write-Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
+function Write-Ok([string]$Text) { Write-Host "    $Text" -ForegroundColor Green }
+function Write-Warn([string]$Text) { Write-Host "    $Text" -ForegroundColor Yellow }
+
+function Confirm-Yes([string]$Question, [bool]$Default) {
+    $answer = (Read-Host "    $Question $(if ($Default) { '(S/n)' } else { '(s/N)' })").Trim()
+    if (-not $answer) { return $Default }
+    return $answer -match "^[sSyY]"
+}
+
+function Test-Admin {
+    $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Restart-AsAdmin([string]$Script, [Collections.IDictionary]$Parameters) {
+    # Abre o mesmo script em outra janela, com a permissão. O -Janela faz ela esperar um Enter antes de fechar.
+    $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$Script`"", "-Janela")
+    foreach ($item in $Parameters.GetEnumerator()) {
+        if ($item.Value -isnot [switch]) { $arguments += "-$($item.Key)", "`"$("$($item.Value)".TrimEnd('\'))`"" }
+        elseif ($item.Value) { $arguments += "-$($item.Key)" }
+    }
+    try { Start-Process powershell.exe -Verb RunAs -ArgumentList $arguments }
+    catch { Write-Host "Sem a permissão de administrador não dá para continuar." -ForegroundColor Red }
+}
+
+# ------------------------------------------------------------------ onde fica
+function Get-InstalledRoot {
+    # Pasta da instalação que já existe neste PC, ou vazio.
+    $service = Get-CimInstance Win32_Service -Filter "Name='$ServiceId'"
+    if ($null -eq $service -or $service.PathName -notmatch '^"?(.+?\.exe)') { return "" }
+    return Split-Path (Split-Path $Matches[1] -Parent) -Parent
+}
+
+function Test-OwnFolder([string]$Path) {
+    # A instalação muda as permissões da pasta inteira: na primeira vez, ela não pode ter nada que não seja do sistema.
+    if (Test-Path "$Path\.env") { return $true }  # já instalado
+    $ours = "app", "data", "media", "python", "servico"
+    return -not (Get-ChildItem $Path -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $ours })
+}
+
+function Get-DefaultRoot([string]$Source) {
+    $parent = Split-Path $Source -Parent
+    if ((Split-Path $Source -Leaf) -eq "app" -and (Test-OwnFolder $parent)) { return $parent }  # já está no lugar
+    $disk = [IO.DriveInfo]::GetDrives() | Where-Object { $_.Name -eq "D:\" -and $_.DriveType -eq "Fixed" -and $_.IsReady }
+    return $(if ($disk) { "D:\OBS-AGENTE" } else { "C:\OBS-AGENTE" })
+}
+
+function Find-Uv {
+    # Aberto como administrador, o PowerShell pode não enxergar o que foi instalado na conta de quem usa o PC.
+    $command = Get-Command uv.exe -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $places = "AppData\Local\Microsoft\WinGet\Links\uv.exe", ".local\bin\uv.exe" | ForEach-Object { "$env:SystemDrive\Users\*\$_" }
+    $found = Get-ChildItem $places -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($found) { return $found.FullName }
+    throw "Falta o programa 'uv'. Abra o Terminal do Windows, cole este comando, aperte Enter e rode este script de novo:`n`n    winget install --id=astral-sh.uv -e`n"
+}
+
+function Copy-Program([string]$Source, [string]$App) {
+    # Deixa <App> igual a <Source>, sem mexer no Python que já está instalado lá dentro.
+    if (Test-Path "$App\.git") { throw "A instalação em $App veio do git. Para atualizar, rode $App\scripts\atualizar.ps1." }
+    robocopy $Source $App /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS /NP /XF .env /XD .git .venv .pytest_cache __pycache__ data media python servico | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Não consegui copiar o programa para $App." }
+    Get-ChildItem $App\scripts | Unblock-File  # tira a marca de "veio da internet"
+}
+
+function Assert-PortFree([int]$Port) {
+    $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $busy) { return }
+    $program = (Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+    throw "A porta $Port já está sendo usada por outro programa ($program). Rode de novo com outro número, assim: instalar.ps1 -Porta 8771"
+}
+
+# ------------------------------------------------------------------ permissões
+function Protect-Item([string]$Path, [switch]$OnlyAdmins) {
+    # Só administradores mudam. Os outros usuários do PC leem (o OBS abre as páginas e as mídias), ou nem isso.
+    $folder = Test-Path $Path -PathType Container
+    $all, $read = $(if ($folder) { "(OI)(CI)F", "(OI)(CI)RX" } else { "F", "RX" })
+    $grants = @("${SystemAccount}:$all", "${Admins}:$all")
+    if (-not $OnlyAdmins) { $grants += "${Users}:$read" }
+    icacls $Path /inheritance:r /grant:r $grants /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Não consegui ajustar as permissões de $Path." }
+}
+
+# ------------------------------------------------------------------ .env
+function Get-EnvValue([string]$File, [string]$Name) {
+    if (-not (Test-Path $File)) { return "" }
+    $line = [IO.File]::ReadAllLines($File) | Where-Object { $_ -match "^$Name=" } | Select-Object -First 1
+    return "$line".Substring([Math]::Min("$line".Length, $Name.Length + 1)).Trim()
+}
+
+function Set-EnvValue([string]$File, [string]$Name, [string]$Value) {
+    $lines = [Collections.Generic.List[string]][IO.File]::ReadAllLines($File)
+    $index = $lines.FindIndex([Predicate[string]] { param($line) $line -match "^(# *)?$Name=" })
+    if ($index -ge 0) { $lines[$index] = "$Name=$Value" } else { $lines.Add("$Name=$Value") }
+    [IO.File]::WriteAllLines($File, $lines)  # UTF-8 sem BOM
+}
+
+function New-EnvFile([string]$Template, [string]$File, [string]$Root, [int]$Port) {
+    New-Item $File -ItemType File | Out-Null
+    Protect-Item $File -OnlyAdmins  # antes de a chave secreta entrar
+    [IO.File]::WriteAllText($File, [IO.File]::ReadAllText($Template))
+    $bytes = New-Object byte[] 48
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    Set-EnvValue $File "SECRET_KEY" ([BitConverter]::ToString($bytes).Replace("-", ""))
+    Set-EnvValue $File "DATA_DIR" "$Root\data"
+    Set-EnvValue $File "MEDIA_DIR" "$Root\media"
+    Set-EnvValue $File "PORT" $Port
+    Set-EnvValue $File "HOST" "127.0.0.1"  # só este PC, até alguém pedir para abrir para a rede
+}
+
+# ------------------------------------------------------------------ serviço
+function Install-WinSW([string]$Exe, [string]$From) {
+    if ((Test-Path $Exe) -and (Get-FileHash $Exe -Algorithm SHA256).Hash -eq $WinSWHash) { return }
+    $partial = "$Exe.parcial"
+    if ($From) { Copy-Item $From $partial -Force } else { Invoke-WebRequest $WinSWUrl -OutFile $partial -UseBasicParsing }
+    if ((Get-FileHash $partial -Algorithm SHA256).Hash -ne $WinSWHash) {
+        Remove-Item $partial
+        throw "O programa do serviço (WinSW) não veio como deveria. Tente de novo; se continuar, não use este arquivo."
+    }
+    Move-Item $partial $Exe -Force
+}
+
+function Write-ServiceXml([string]$Template, [string]$File, [string]$Root) {
+    $xml = [IO.File]::ReadAllText($Template).Replace("{{RAIZ}}", [Security.SecurityElement]::Escape($Root))
+    [IO.File]::WriteAllText($File, $xml)
+}
+
+function Stop-Agent {
+    $service = Get-Service $ServiceId -ErrorAction SilentlyContinue
+    if ($null -eq $service -or $service.Status -eq "Stopped") { return }
+    Write-Host "    Parando o sistema. Se houver notícia ou patrocinador no ar, ele volta para a câmera antes."
+    Stop-Service $ServiceId -Force -WarningAction SilentlyContinue
+    $service.WaitForStatus("Stopped", [TimeSpan]::FromMinutes(1))
+}
+
+function Get-Health([int]$Port, [int]$Tries = 1) {
+    # Resposta do sistema, ou $null se ele não respondeu.
+    for ($i = 1; $i -le $Tries; $i++) {
+        try { return Invoke-RestMethod "http://127.0.0.1:$Port/saude" -TimeoutSec 3 } catch { }
+        if ($i -lt $Tries) { Start-Sleep -Seconds 2 }
+    }
+    return $null
+}

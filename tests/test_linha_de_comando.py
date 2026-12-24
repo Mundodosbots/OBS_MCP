@@ -117,6 +117,24 @@ def test_restaurar_num_pc_novo(flash_drive, env, tmp_path, monkeypatch, capsys):
         assert settings.media_dir in Path(path).parents and Path(path).read_bytes() == content
 
 
+def test_restaurar_perguntando_qual(flash_drive, env, tmp_path, monkeypatch, typed, capsys):
+    """O restaurar.ps1 usa assim: a pessoa não precisa saber o endereço da cópia."""
+    monkeypatch.setattr("app.restore.os.listdrives", lambda: [str(tmp_path), str(tmp_path / "leitor vazio")])
+    [copy] = backup.database_copies(flash_drive / backup.SECOND_NAME)
+    for day, name in (("2026-01-31", "Padaria Exemplo"), ("2026-01-30", "Ótica Exemplo")):
+        older = Path(shutil.copyfile(copy, copy.with_name(f"obs_agente_{day}_030004.db")))
+        with closing(sqlite3.connect(older)) as conn, conn:
+            conn.execute("UPDATE sponsors SET name = ?", (name,))
+    copy.unlink()
+    typed[0].extend(["7", "2", ""])
+    assert cli.main(["restaurar", "--escolher"]) == 0
+    out = capsys.readouterr().out
+    assert f"2. {flash_drive / backup.SECOND_NAME}" in out and "Digite só o número" in out
+    assert "1. 31/01/2026 às 03:00" in out and "2. 30/01/2026 às 03:00" in out
+    with db_session() as session:
+        assert session.query(Sponsor).one().name == "Padaria Exemplo"
+
+
 def test_restaurar_por_cima_de_um_banco_estragado(flash_drive, env, capsys):
     database = backup.database_file(env)
     database.write_bytes(b"lixo" * 5000)

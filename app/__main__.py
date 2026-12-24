@@ -15,13 +15,13 @@ from app.auth.passwords import MIN_PASSWORD_LENGTH, WeakPassword, hash_password,
 from app.auth.permissions import ROLE_SUPERADMIN
 from app.auth.sessions import destroy_user_sessions
 from app.auth.users import UserError, check_username, create_user, normalize_username
-from app.backup import BackupError, upgrade_database
+from app.backup import BackupError, database_copies, made_at, upgrade_database
 from app.config import get_settings
 from app.db.models import LoginAttempt, User
 from app.db.session import db_session, init_engine
 from app.obs import local
 from app.obs.client import ObsError
-from app.restore import restore
+from app.restore import find_copies, restore
 
 SHUTDOWN_S = 5  # espera por conexões abertas; depois disso o modo automático devolve a câmera
 
@@ -80,9 +80,28 @@ def connect_obs(_args: argparse.Namespace) -> None:
     print("Porta e senha lidas do OBS deste PC.", f"Falta ele responder: {problem}" if problem else "O OBS respondeu.")
 
 
+def _pick(question: str, options: list[str]) -> int:
+    print(question)
+    for position, text in enumerate(options, 1):
+        print(f"  {position}. {text}")
+    while len(options) > 1:
+        answer = input("Digite o número (só Enter = o 1): ").strip() or "1"
+        if answer.isdecimal() and 1 <= int(answer) <= len(options):
+            return int(answer) - 1
+        print("Digite só o número.")
+    return 0
+
+
+def _choose_copy() -> str:
+    roots = find_copies(get_settings())
+    if not roots:
+        raise BackupError("Não achei nenhuma cópia neste PC nem nos discos ligados a ele.")
+    copies = database_copies(roots[_pick("Trazer a cópia de qual pasta?", [str(root) for root in roots])])
+    return str(copies[_pick("De qual dia?", [f"{made_at(copy):%d/%m/%Y às %H:%M}" for copy in copies])])
+
+
 def restore_copy(args: argparse.Namespace) -> None:
-    print("\n".join(restore(get_settings(), args.origem)))
-    print("Agora é só ligar o serviço de novo.")
+    print("\n".join(restore(get_settings(), _choose_copy() if args.escolher else args.origem)))
 
 
 def create_superadmin(args: argparse.Namespace) -> None:
@@ -145,6 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("restaurar", help="volta o banco e as mídias de uma cópia de segurança, com o serviço parado")
     p.add_argument("origem", nargs="?", default="",
                    help="pasta da cópia, ou um arquivo da pasta 'banco' (sem isto, a cópia mais nova deste PC)")
+    p.add_argument("--escolher", action="store_true", help="procura também nos discos ligados ao PC e pergunta qual usar")
     p.set_defaults(func=restore_copy)
 
     p = commands.add_parser("criar-superadmin", help="cria o usuário que manda em tudo")
