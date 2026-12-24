@@ -402,6 +402,8 @@ def test_trocar_as_cameras_pede_nova_medicao_do_som(panel):
     prepare_obs(panel)
     act(panel, "/controle/medir-som")
     assert "Som no ar" in panel.get("/painel/primeiros-passos").text
+    settings_store.set_raw(settings_store.KEY_SOUND_CHECK, {"ok": True, "texto": "Som no ar: Mesa."})  # de outra versão
+    assert "Som no ar" in panel.get("/painel/primeiros-passos").text
     front = panel.sim.scene("CAM FRENTE").uuid
     act(panel, "/automacao/cameras", {"cameras": [front], "camera_padrao": front})
     assert "Som no ar" not in panel.get("/painel/primeiros-passos").text

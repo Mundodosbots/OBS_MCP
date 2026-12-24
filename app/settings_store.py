@@ -117,6 +117,14 @@ class GcConfig(BaseModel):
     frase: str = Field(default="", max_length=120)
 
 
+class SoundMeasure(BaseModel):
+    """Última medição do som que estava no ar."""
+
+    ok: bool = False
+    texto: str = "Com uma câmera no ar e a rádio tocando, meça o som."
+    faltam: dict[str, list[str]] = Field(default_factory=dict)  # câmera → fontes no ar que não estão nela
+
+
 class SystemConfig(BaseModel):
     """Sobrescritas feitas na tela Sistema (vazio = usa o valor do .env)."""
 
@@ -259,6 +267,10 @@ def roles() -> RolesConfig:
 
 def gc() -> GcConfig:
     return load(KEY_GC, GcConfig)
+
+
+def sound() -> SoundMeasure:
+    return load(KEY_SOUND_CHECK, SoundMeasure)
 
 
 def system() -> SystemConfig:

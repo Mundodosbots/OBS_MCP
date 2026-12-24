@@ -29,7 +29,7 @@ from app.obs.state import ObsState, Scene, Source
 from app.obs.switcher import DRY_CUT
 from app.redact import has_hidden, mask_data
 from app.services import Services
-from app.settings_store import TransitionConfig
+from app.settings_store import SoundMeasure, TransitionConfig
 from app.sponsors.service import IMAGE_EXT
 from app.timeutil import fmt_local, now_local
 
@@ -203,13 +203,13 @@ async def carry_sound(services: Services, ref: str) -> str:
     scene = resolver.find_scene(state, ref)
     camera = radio_camera(state, target=scene)
     absent = await sound.missing(services.obs, camera.uuid, scene.uuid)
-    measured = settings_store.get_raw(settings_store.KEY_SOUND_CHECK)
-    if known := measured and measured["faltam"].pop(scene.name, None):  # o que a medição viu faltar, com outra cena no ar
+    measured = settings_store.sound()
+    if known := measured.faltam.pop(scene.name, None):  # o que a medição viu faltar, com outra cena no ar
         present = [*await sound.audible(services.obs, scene.uuid), *(source.uuid for source in absent)]
         absent += [source for source in state.sources if source.name in known and source.uuid not in present]
     await sound.place(services.obs, scene.uuid, absent)
     if known:
-        settings_store.set_raw(settings_store.KEY_SOUND_CHECK, measured)
+        settings_store.save(settings_store.KEY_SOUND_CHECK, measured)
     if not absent:
         return f"A cena '{scene.name}' já tinha o mesmo som de '{camera.name}'."
     await _show_now(services, scene)
@@ -335,23 +335,23 @@ async def adjust_audio(services: Services, ref: str, *, volume_db: float | None 
     return f"'{source.name}': {', '.join(done)}."
 
 
-async def measure_sound(services: Services, seconds: float = 1.5) -> dict[str, Any]:
-    """Mede o som que está no ar e vê em que câmeras ele falta (`faltam`: câmera → fontes): ao cortar para elas, esse som
-    pararia. O resultado fica guardado, e o painel mostra em "Primeiros passos"."""
+async def measure_sound(services: Services, seconds: float = 1.5) -> SoundMeasure:
+    """Mede o som que está no ar e vê em que câmeras ele falta: ao cortar para elas, esse som pararia. O resultado fica
+    guardado, e o painel mostra em "Primeiros passos"."""
     check = await sound.measure(services.obs, seconds)
     state = await services.obs.fresh()
     reference, silent = radio_camera(state), {}
     for camera in resolver.cameras(state, settings_store.roles()):
         if camera != reference and (absent := await sound.missing(services.obs, reference.uuid, camera.uuid)):
             silent[camera.name] = [source.name for source in absent]
-    result = {"ok": check.ok, "texto": check.text, "faltam": silent}
-    settings_store.set_raw(settings_store.KEY_SOUND_CHECK, result)
+    result = SoundMeasure(ok=check.ok, texto=check.text, faltam=silent)
+    settings_store.save(settings_store.KEY_SOUND_CHECK, result)
     return result
 
 
-def sound_text(measured: dict[str, Any]) -> str:
-    silent = "; ".join(f"{camera} (sem {', '.join(names)})" for camera, names in measured["faltam"].items())
-    return measured["texto"] + (
+def sound_text(measured: SoundMeasure) -> str:
+    silent = "; ".join(f"{camera} (sem {', '.join(names)})" for camera, names in measured.faltam.items())
+    return measured.texto + (
         f" Falta som em: {silent}. Se alguma dessas fontes não devia ter som, silencie no OBS." if silent else "")
 
 

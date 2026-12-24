@@ -10,7 +10,6 @@ from app.obs.client import ObsError
 from app.obs.items import read_items
 from app.obs.scenes import RECIPES, part_of
 from app.services import Services
-from app.settings_store import KEY_SOUND_CHECK
 from app.sponsors import service as sponsors
 
 WAITING = "Conecte o OBS primeiro."
@@ -96,9 +95,8 @@ async def _gc(services: Services) -> Result:
 
 
 async def _sound(_services: Services) -> Result:
-    measured = settings_store.get_raw(KEY_SOUND_CHECK) or {
-        "ok": False, "texto": "Com uma câmera no ar e a rádio tocando, meça o som.", "faltam": {}}
+    measured = settings_store.sound()
     actions = [Action(f"Levar o som para {camera}", "/controle/levar-som?de=inicio", "audio", fields={"cena": camera})
-               for camera in measured["faltam"]]
-    return measured["ok"] and not measured["faltam"], control.sound_text(measured), [
+               for camera in measured.faltam]
+    return measured.ok and not measured.faltam, control.sound_text(measured), [
         *actions, Action("Medir agora", "/controle/medir-som?de=inicio", "ver_estado")]

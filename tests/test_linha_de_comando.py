@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import socket
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -13,7 +17,7 @@ from fastapi.testclient import TestClient
 from app import __main__ as cli
 from app import backup, settings_store
 from app.backup import BackupService
-from app.config import get_settings, reset_settings_cache
+from app.config import REPO_DIR, get_settings, reset_settings_cache
 from app.db.models import Art, Sponsor, User
 from app.db.session import db_session, get_engine
 from app.main import create_app
@@ -35,6 +39,17 @@ def typed(monkeypatch):
 def all_users() -> dict[str, User]:
     with db_session() as session:
         return {user.username: user for user in session.query(User)}
+
+
+def test_erro_do_servidor_vai_para_o_log_do_sistema(tmp_path):
+    with socket.create_server(("127.0.0.1", 0)) as busy:
+        port = str(busy.getsockname()[1])
+        result = subprocess.run(
+            [sys.executable, "-m", "app", "serve", "--port", port], cwd=REPO_DIR, capture_output=True, timeout=60,
+            env=os.environ | {"DATA_DIR": str(tmp_path), "MEDIA_DIR": str(tmp_path / "media"), "LOG_TO_CONSOLE": "false",
+                              "OBS_PORT": port, "START_BACKGROUND_TASKS": "false"})
+    assert result.returncode != 0
+    assert f"('127.0.0.1', {port})" in (tmp_path / "logs" / "app.log").read_text(encoding="utf-8")
 
 
 def test_criar_o_primeiro_usuario(env, typed, capsys):

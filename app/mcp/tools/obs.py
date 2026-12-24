@@ -87,7 +87,7 @@ class MedirSom(BaseModel):
                   "ar: ao cortar para elas, esse som para.")
 async def medir_som(ctx: ToolCtx, args: MedirSom) -> dict:
     measured = await control.measure_sound(ctx.services, args.segundos)
-    return {"medicao": measured["texto"], "cameras_sem_o_som_da_radio": measured["faltam"]}
+    return {"medicao": measured.texto, "cameras_sem_o_som_da_radio": measured.faltam}
 
 
 # --------------------------------------------------------------- cena no ar
