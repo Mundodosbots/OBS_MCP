@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "obs-controller",
   "display_name": "OBS da rádio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "O Claude opera o OBS deste computador: cenas, câmeras, notícias, patrocínios, áudio, gravação e transmissão.",
   "author": { "name": "OBS controller" },
   "server": {

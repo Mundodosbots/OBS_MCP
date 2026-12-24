@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import functools
 import os
@@ -13,7 +14,7 @@ from mcp.types import ToolAnnotations
 from obs_mcp.main import client
 from obs_mcp.tool_registry import register_all_tools
 
-from obs_controller import layouts
+from obs_controller import layouts, sound
 from obs_controller.policy import CONFIRM, HIDDEN
 from obs_controller.safety import has_mask, mask, require_confirmation
 
@@ -77,7 +78,8 @@ async def ver_imagem(nome: str = "") -> Image:
 
 
 GROUND_COLOR = 0xFF2D0E1C  # roxo do fundo dos layouts (#1c0e2d), na ordem do OBS: alfa, azul, verde, vermelho
-FADE_MS = 500
+PAGE_READY_S = 2.5  # a página abre e a animação de entrada termina
+OLD_OVERRIDE_MS = 500
 
 
 def _fit(x: float, y: float, width: float, height: float) -> dict[str, Any]:
@@ -88,13 +90,12 @@ def _fit(x: float, y: float, width: float, height: float) -> dict[str, Any]:
 
 
 async def _prepare_scene(scene: str, art: str, settings: dict[str, Any]) -> None:
-    """Deixa a cena com o fundo e a arte. A cena nova entra no ar esmaecendo, mesmo que o operador use corte."""
+    """Deixa a cena com o fundo e a arte."""
     if scene not in {s["sceneName"] for s in (await client.execute("GetSceneList"))["scenes"]}:
         await client.execute("CreateScene", sceneName=scene)
-        for transition in (await client.execute("GetSceneTransitionList"))["transitions"]:
-            if transition["transitionKind"] == "fade_transition":
-                await client.execute("SetSceneSceneTransitionOverride", sceneName=scene,
-                                     transitionName=transition["transitionName"], transitionDuration=FADE_MS)
+    elif (await client.execute("GetSceneSceneTransitionOverride", sceneName=scene))["transitionDuration"] == OLD_OVERRIDE_MS:
+        # Posta pela versão 0.1.0. No OBS, cortar no meio da transição própria de uma cena congela a imagem que vai ao ar.
+        await client.execute("SetSceneSceneTransitionOverride", sceneName=scene, transitionName=None, transitionDuration=None)
     inputs = {i["inputName"] for i in (await client.execute("GetInputList"))["inputs"]}
     ground = f"{scene} (fundo)"
     if ground not in inputs:  # cobre o instante em que a página ainda está abrindo
@@ -106,7 +107,23 @@ async def _prepare_scene(scene: str, art: str, settings: dict[str, Any]) -> None
         await client.execute("CreateInput", sceneName=scene, inputName=art, inputKind="browser_source", inputSettings=settings)
 
 
-async def usar_layout(cena: str, layout: str, campos: dict[str, str], camera: str = "") -> dict:
+async def _look(scene: str, on_air: str) -> Image | None:
+    """Foto de como a arte ficou. Fora do ar, a página só abre no preview: depois da foto ele volta ao que o operador tinha."""
+    before = ""
+    if scene != on_air:
+        if not (await client.execute("GetStudioModeEnabled"))["studioModeEnabled"]:
+            return None
+        before = (await client.execute("GetCurrentPreviewScene"))["currentPreviewSceneName"]
+        await client.execute("SetCurrentPreviewScene", sceneName=scene)
+    try:
+        await asyncio.sleep(PAGE_READY_S)
+        return await ver_imagem(scene)
+    finally:
+        if before and (await client.execute("GetCurrentPreviewScene"))["currentPreviewSceneName"] == scene:
+            await client.execute("SetCurrentPreviewScene", sceneName=before)
+
+
+async def usar_layout(cena: str, layout: str, campos: dict[str, str], camera: str = "") -> list:
     if os.environ.get("OBS_HOST", "localhost") not in {"localhost", "127.0.0.1"}:
         raise ValueError("Os layouts ficam neste PC, então só funcionam com o OBS neste mesmo PC.")
     options = layouts.available()
@@ -130,10 +147,11 @@ async def usar_layout(cena: str, layout: str, campos: dict[str, str], camera: st
     items = {i["sourceName"]: i for i in (await client.execute("GetSceneItemList", sceneName=cena))["sceneItems"]}
 
     async def place(source: str, box: dict[str, Any]) -> None:
-        item_id = items[source]["sceneItemId"] if source in items else (
-            await client.execute("CreateSceneItem", sceneName=cena, sourceName=source))["sceneItemId"]
-        await client.execute("SetSceneItemTransform", sceneName=cena, sceneItemId=item_id, sceneItemTransform=box)
-        await client.execute("SetSceneItemEnabled", sceneName=cena, sceneItemId=item_id, sceneItemEnabled=True)
+        if source not in items:
+            return await sound.place(cena, source, box)
+        item = {"sceneName": cena, "sceneItemId": items[source]["sceneItemId"]}
+        await client.execute("SetSceneItemTransform", **item, sceneItemTransform=box)
+        await client.execute("SetSceneItemEnabled", **item, sceneItemEnabled=True)
 
     for source in (f"{cena} (fundo)", art):
         await place(source, _fit(0, 0, video["baseWidth"], video["baseHeight"]))
@@ -144,23 +162,32 @@ async def usar_layout(cena: str, layout: str, campos: dict[str, str], camera: st
             if source != camera and all(abs(item["sceneItemTransform"][k] - box[k]) < 1 for k in ("positionX", "positionY")):
                 await client.execute("SetSceneItemEnabled", sceneName=cena, sceneItemId=item["sceneItemId"], sceneItemEnabled=False)
         await place(camera, box)
-    return {
-        "cena": cena,
-        "layout": layout,
-        "conferir": "A arte só aparece no preview ou no ar. Para ver antes: modo estúdio ligado, set_current_preview_scene "
-                    "com esta cena, espere 2 segundos e use ver_imagem com o nome dela.",
-        "por_no_ar": "trigger_studio_mode_transition (com ela no preview) ou set_current_program_scene.",
-    }
+
+    on_air = (await client.execute("GetCurrentProgramScene"))["currentProgramSceneName"]
+    reply = {"cena": cena, "layout": layout}
+    if cena != on_air:
+        heard = ", ".join(await sound.carry(on_air, cena)) or "nenhuma fonte (só os aparelhos de Configurações > Áudio)"
+        reply |= {
+            "som": f"Igual ao da cena no ar, {on_air}: {heard}.",
+            "por_no_ar": f"set_current_program_scene com esta cena. Se até lá a cena no ar não for mais {on_air}, chame "
+                         "usar_layout de novo antes, para o som acompanhar.",
+        }
+    image = await _look(cena, on_air)
+    if image is None:
+        reply["conferir"] = "A arte só abre no preview ou no ar. Para ver antes, ligue o modo estúdio e chame usar_layout de novo."
+    return [reply] if image is None else [reply, image]
 
 
 mcp.add_tool(
     usar_layout,
     description=(
-        "Monta ou atualiza uma cena com uma arte animada da rádio (cria a cena se não existir). A animação começa quando a "
-        "cena entra no ar; se ela já estiver no ar, a troca aparece na hora. Imagens: caminho completo no PC ou endereço "
-        "https. `camera` é a fonte ou cena da câmera que aparece na janela do layout.\nLayouts e campos: "
+        "Monta ou atualiza uma cena com uma arte animada da rádio (cria a cena se não existir) e devolve uma imagem de como "
+        "ficou, se o modo estúdio estiver ligado. A animação começa quando a cena entra no ar; se ela já estiver no ar, a "
+        "troca aparece na hora. A cena leva o som da que está no ar. Imagens: caminho completo no PC ou endereço https. "
+        "`camera` é a fonte ou cena da câmera que aparece na janela do layout.\nLayouts e campos: "
         + "; ".join(f"{name} ({', '.join(item.fields)}{', aceita camera' if item.window else ''})" for name, item in layouts.available().items())
     ),
+    structured_output=False,
 )
 
 

@@ -1,6 +1,6 @@
 [project]
 name = "obs-controller"
-version = "0.1.0"
+version = "0.2.0"
 description = "Controle do OBS da rádio por IA (MCP), em cima do WebSocket do OBS."
 requires-python = ">=3.12,<3.14"
 dependencies = [

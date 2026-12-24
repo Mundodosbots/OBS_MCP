@@ -17,14 +17,16 @@ def tools():
 
 @pytest.fixture
 def obs(monkeypatch):
-    """OBS de mentira: anota os pedidos e devolve respostas combinadas."""
+    """OBS de mentira: anota os pedidos e devolve respostas combinadas (prontas, ou uma função que recebe o pedido)."""
     sent, replies = [], {}
 
     async def execute(request, **data):
         sent.append((request, data))
-        return replies.get(request, {})
+        reply = replies.get(request, {})
+        return reply(**data) if callable(reply) else reply
 
     monkeypatch.setattr(server.client, "execute", execute)
+    monkeypatch.setattr(server, "PAGE_READY_S", 0)
     return sent, replies
 
 
@@ -83,35 +85,171 @@ def test_ver_imagem_devolve_imagem_do_que_esta_no_ar(obs):
     assert sent[1][1]["sourceName"] == "CAM FRENTE"
 
 
-ITEM = {"sceneItemTransform": {"positionX": 0.0, "positionY": 0.0}}
+class Obs:
+    """OBS de mentira com cenas de verdade: o que é criado, posicionado e ligado fica guardado."""
+
+    SOUND, IMAGE, PAGE = 2, 1, 3  # inputKindCaps: só som, só imagem, os dois
+
+    def __init__(self, replies):
+        self.scenes: dict[str, list[dict]] = {}
+        self.inputs: dict[str, int] = {}
+        self.settings: dict[str, dict] = {}
+        self.overrides: dict[str, tuple] = {}
+        self.program, self.preview = "CAM 1", "CAM 1"
+        self.studio = False
+        self.previews: list[str] = []
+        replies.update({name[2:]: getattr(self, name) for name in dir(self) if name.startswith("r_")})
+
+    def scene(self, name, *sources):
+        self.scenes[name] = []
+        for source in sources:
+            self.r_CreateSceneItem(name, source)
+
+    def shown(self, scene):
+        """Nome -> se está fora da tela, do que está ligado na cena."""
+        return {i["sourceName"]: i["sceneItemTransform"]["positionX"] < 0 for i in self.scenes[scene] if i["sceneItemEnabled"]}
+
+    def _item(self, scene, item_id):
+        return next(i for i in self.scenes[scene] if i["sceneItemId"] == item_id)
+
+    def r_CreateScene(self, sceneName):
+        self.scenes[sceneName] = []
+
+    def r_CreateInput(self, sceneName, inputName, inputKind, inputSettings):
+        self.inputs[inputName] = self.PAGE if inputKind == "browser_source" else self.IMAGE
+        self.settings[inputName] = inputSettings
+        return self.r_CreateSceneItem(sceneName, inputName)
+
+    def r_CreateSceneItem(self, sceneName, sourceName, sceneItemEnabled=True):
+        items = self.scenes[sceneName]
+        items.append({"sceneItemId": len(items) + 1, "sourceName": sourceName, "sceneItemEnabled": sceneItemEnabled, "isGroup": False,
+                      "sourceType": "OBS_SOURCE_TYPE_SCENE" if sourceName in self.scenes else "OBS_SOURCE_TYPE_INPUT",
+                      "sceneItemTransform": {"positionX": 0.0, "positionY": 0.0}})
+        return {"sceneItemId": len(items)}
+
+    def r_SetSceneItemEnabled(self, sceneName, sceneItemId, sceneItemEnabled):
+        self._item(sceneName, sceneItemId)["sceneItemEnabled"] = sceneItemEnabled
+
+    def r_SetSceneItemTransform(self, sceneName, sceneItemId, sceneItemTransform):
+        self._item(sceneName, sceneItemId)["sceneItemTransform"] = dict(sceneItemTransform)
+
+    def r_SetSceneSceneTransitionOverride(self, sceneName, transitionName, transitionDuration):
+        self.overrides[sceneName] = (transitionName, transitionDuration)
+
+    def r_GetSceneSceneTransitionOverride(self, sceneName):
+        name, duration = self.overrides.get(sceneName, (None, None))
+        return {"transitionName": name, "transitionDuration": duration}
+
+    def r_SetCurrentPreviewScene(self, sceneName):
+        self.preview = sceneName
+        self.previews.append(sceneName)
+
+    r_GetSceneList = lambda self: {"scenes": [{"sceneName": name} for name in self.scenes]}  # noqa: E731
+    r_GetInputList = lambda self: {"inputs": [{"inputName": n, "inputKindCaps": caps, "unversionedInputKind":  # noqa: E731
+                                               "browser_source" if caps == self.PAGE else "outra"} for n, caps in self.inputs.items()]}
+    r_GetInputSettings = lambda self, inputName: {"inputSettings": self.settings.get(inputName, {})}  # noqa: E731
+    r_GetSceneItemList = lambda self, sceneName: {"sceneItems": [dict(i) for i in self.scenes[sceneName]]}  # noqa: E731
+    r_GetVideoSettings = lambda self: {"baseWidth": 1280, "baseHeight": 720}  # noqa: E731
+    r_GetCurrentProgramScene = lambda self: {"currentProgramSceneName": self.program}  # noqa: E731
+    r_GetCurrentPreviewScene = lambda self: {"currentPreviewSceneName": self.preview}  # noqa: E731
+    r_GetStudioModeEnabled = lambda self: {"studioModeEnabled": self.studio}  # noqa: E731
+    r_GetSourceScreenshot = lambda self, sourceName, **_: {"imageData": "data:image/jpg;base64,/9j/4AAQ"}  # noqa: E731
 
 
-def test_usar_layout_cria_a_cena_uma_vez_e_troca_a_camera(obs):
-    sent, replies = obs
-    replies.update({
-        "GetSceneList": {"scenes": [{"sceneName": "CAM 1"}]}, "GetInputList": {"inputs": []},
-        "GetSceneTransitionList": {"transitions": [{"transitionKind": "cut_transition", "transitionName": "Cortar"},
-                                                   {"transitionKind": "fade_transition", "transitionName": "Esmaecer"}]},
-        "GetVideoSettings": {"baseWidth": 1280, "baseHeight": 720}, "CreateSceneItem": {"sceneItemId": 3},
-        "GetSceneItemList": {"sceneItems": [{"sourceName": "N (fundo)", "sceneItemId": 1, **ITEM}, {"sourceName": "N (arte)", "sceneItemId": 2, **ITEM}]},
-    })
-    call("usar_layout", cena="N", layout="noticia", campos={"titulo": "Olá"}, camera="CAM 1")
-    names = [r for r, _ in sent]
-    assert names.count("CreateScene") == 1 and names.count("CreateInput") == 2
-    assert dict(sent)["SetSceneSceneTransitionOverride"]["transitionName"] == "Esmaecer"
-    window = [d["sceneItemTransform"] for r, d in sent if r == "SetSceneItemTransform"][-1]
+@pytest.fixture
+def studio(obs):
+    """Duas câmeras: a primeira com o microfone do estúdio, a outra com o da rua."""
+    fake = Obs(obs[1])
+    fake.inputs |= {"Webcam": Obs.IMAGE, "Webcam 2": Obs.IMAGE, "Microfone": Obs.SOUND, "Rua": Obs.SOUND, "GC": Obs.PAGE}
+    fake.scene("CAM 1", "Webcam", "Microfone", "GC")
+    fake.scene("CAM 2", "Webcam 2", "Rua")
+    return fake
+
+
+def use(**args):
+    return call("usar_layout", **{"cena": "N", "layout": "noticia", "campos": {"titulo": "Olá"}, **args})
+
+
+def test_usar_layout_cria_a_cena_uma_vez_e_troca_a_camera(obs, studio):
+    sent, _ = obs
+    use(camera="Webcam")
+    window = next(i for i in studio.scenes["N"] if i["sourceName"] == "Webcam")["sceneItemTransform"]
     assert (round(window["positionX"]), round(window["positionY"]), round(window["boundsWidth"])) == (933, 463, 320)  # tela 720p
+    created = len(studio.scenes["N"])
+    use(campos={"titulo": "Outra"}, camera="Webcam 2")
+    assert [r for r, _ in sent].count("CreateScene") == 1 and [r for r, _ in sent].count("CreateInput") == 2
+    assert len(studio.scenes["N"]) == created + 1 and "Outra" in dict(sent)["SetInputSettings"]["inputSettings"]["url"]
+    assert set(studio.shown("N")) == {"N (fundo)", "N (arte)", "Webcam 2", "Microfone"}
 
-    sent.clear()
-    replies["GetSceneList"] = {"scenes": [{"sceneName": "N"}, {"sceneName": "CAM 1"}, {"sceneName": "CAM 2"}]}
-    replies["GetInputList"] = {"inputs": [{"inputName": "N (fundo)"}, {"inputName": "N (arte)"}]}
-    replies["CreateSceneItem"] = {"sceneItemId": 4}
-    replies["GetSceneItemList"]["sceneItems"].append({"sourceName": "CAM 1", "sceneItemId": 3, "sceneItemTransform": window})
-    call("usar_layout", cena="N", layout="noticia", campos={"titulo": "Outra"}, camera="CAM 2")
-    names = [r for r, _ in sent]
-    assert "CreateScene" not in names and "CreateInput" not in names and "SetSceneSceneTransitionOverride" not in names
-    shown = {d["sceneItemId"]: d["sceneItemEnabled"] for r, d in sent if r == "SetSceneItemEnabled"}
-    assert shown == {1: True, 2: True, 3: False, 4: True}
+
+def test_a_cena_da_arte_leva_o_som_do_que_esta_no_ar(studio):
+    """Som que está só na cena da câmera se cala quando outra entra: ele vai junto, fora da tela."""
+    reply = reply_json(use())
+    assert studio.shown("N") == {"N (fundo)": False, "N (arte)": False, "Microfone": True}
+    assert "CAM 1" in reply["som"] and "Microfone" in reply["som"]
+    studio.program = "CAM 2"
+    use()
+    assert studio.shown("N") == {"N (fundo)": False, "N (arte)": False, "Rua": True}
+    studio.program = "CAM 1"
+    use()
+    assert studio.shown("N")["Microfone"] and len(studio.scenes["N"]) == 4  # liga de novo o que já estava lá
+
+
+def test_o_som_nunca_fica_dobrado(studio):
+    use(camera="CAM 1")  # a cena da câmera, na janelinha, já traz o microfone
+    assert studio.shown("N") == {"N (fundo)": False, "N (arte)": False, "CAM 1": False}
+    use(camera="Webcam")
+    assert studio.shown("N") == {"N (fundo)": False, "N (arte)": False, "Webcam": False, "Microfone": True}
+
+
+def test_pagina_so_conta_como_som_quando_o_obs_controla_o_audio_dela(studio):
+    studio.settings["GC"] = {"reroute_audio": True}
+    use()
+    assert studio.shown("N")["GC"] is True
+
+
+def test_com_a_arte_no_ar_o_som_dela_fica_como_esta(studio):
+    use()
+    studio.program = "N"
+    before = studio.shown("N")
+    content = use(campos={"titulo": "Outra"})
+    assert studio.shown("N") == before
+    assert [c.type for c in content] == ["text", "image"]  # já dá para ver como ficou
+
+
+def test_mostra_a_arte_e_devolve_o_preview_do_operador(studio):
+    studio.studio, studio.preview = True, "CAM 2"
+    content = use()
+    assert [c.type for c in content] == ["text", "image"]
+    assert studio.previews == ["N", "CAM 2"]
+
+
+def test_nao_desfaz_o_que_o_operador_pos_no_preview_enquanto_isso(obs, studio):
+    studio.studio = True
+
+    def operator_moves(sourceName, **_):
+        studio.preview = "CAM 2"
+        return {"imageData": "data:image/jpg;base64,/9j/4AAQ"}
+
+    obs[1]["GetSourceScreenshot"] = operator_moves
+    use()
+    assert studio.preview == "CAM 2" and studio.previews == ["N"]
+
+
+def test_sem_modo_estudio_explica_como_ver_antes(studio):
+    content = use()
+    assert [c.type for c in content] == ["text"] and "modo estúdio" in content[0].text
+    assert studio.previews == []
+
+
+@pytest.mark.parametrize(("override", "after"), [(("Esmaecer", 500), (None, None)), (("Stinger", 1200), ("Stinger", 1200))])
+def test_tira_a_transicao_propria_que_a_versao_antiga_punha(studio, override, after):
+    """A 0.1.0 punha uma transição só da cena. No OBS, cortar no meio dela congela a imagem que vai ao ar."""
+    use()
+    assert "N" not in studio.overrides
+    studio.overrides["N"] = override
+    use()
+    assert studio.overrides["N"] == after
 
 
 @pytest.mark.parametrize(
