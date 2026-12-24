@@ -1,11 +1,33 @@
-# Segredos e configuração local
-.env
-
-# Ambiente Python
-.venv/
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
 .pytest_cache/
+.ruff_cache/
 
-# Pacote para levar à outra máquina
-dist/
+# Dados, segredos e arquivos da rádio: nunca vão para o repositório
+.env
+.env.*
+!.env.example
+data/
+media/
+logs/
+*.db
+*.db-*
+*.log
+secret_key
+
+# Instalação no Windows
+python/
+servico/
+
+# Extensão do Claude
+*.mcpb
+extensao/dist/
+
+# Editores e sistema
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db

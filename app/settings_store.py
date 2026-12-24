@@ -1,0 +1,243 @@
+"""Configurações de negócio guardadas no banco (tabela `settings`) e editáveis no painel."""
+
+from __future__ import annotations
+
+import copy
+import logging
+import threading
+from typing import Any, Literal, TypeVar
+
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+from app.db.models import Setting
+from app.db.session import db_session
+
+log = logging.getLogger(__name__)
+
+TransitionType = Literal["fade", "cut"]
+TRANSITION_LABELS: dict[str, str] = {"fade": "Esmaecer", "cut": "Corte seco"}
+
+DEFAULT_FEEDS = [
+    "https://radio93fm.com.br/category/destaques/feed",
+]
+FALLBACK_FEED = "https://radio93fm.com.br/feed"
+
+
+class TransitionConfig(BaseModel):
+    tipo: TransitionType = "fade"
+    duracao_ms: int = Field(default=500, ge=50, le=5000)
+
+    @property
+    def duration_s(self) -> float:
+        return self.duracao_ms / 1000 if self.tipo == "fade" else 0.0
+
+
+class AutomationConfig(BaseModel):
+    # Blocos
+    bloco_minutos: int = Field(default=10, ge=5, le=120)
+    noticia_ativa: bool = True
+    noticia_offset_min: float = Field(default=2, ge=0, le=119)
+    patrocinador_ativo: bool = True
+    patrocinador_offset_min: float = Field(default=7, ge=0, le=119)
+    limite_tentativa_min: float = Field(default=9, ge=0, le=120)
+    intervalo_tentativa_s: int = Field(default=15, ge=5, le=600)
+    preparacao_s: int = Field(default=30, ge=0, le=300)
+    intervalo_minimo_entre_insercoes_s: int = Field(default=60, ge=0, le=1800)
+
+    # Durações
+    noticia_duracao_s: float = Field(default=20, ge=3, le=600)
+    patrocinador_imagem_duracao_s: float = Field(default=10, ge=2, le=600)
+    patrocinador_video_max_s: float = Field(default=120, ge=5, le=1800)
+    patrocinador_sem_som: bool = True  # o áudio da rádio continua; o do vídeo não entra por cima
+
+    # No ar
+    transicao_entrada: TransitionConfig = TransitionConfig()
+    transicao_saida: TransitionConfig = TransitionConfig()
+    esconder_cartao: bool = True  # o cartão do programa some do GC durante a inserção; faixa e relógio ficam
+
+    # Notícias
+    noticia_chamada: str = Field(default="Fique por dentro", max_length=80)
+    noticia_imagem_padrao: str = ""
+    feeds: list[str] = Field(default_factory=lambda: list(DEFAULT_FEEDS))
+    feed_reserva: str = FALLBACK_FEED
+    feed_reserva_categoria: str = "Destaques"
+    coleta_intervalo_min: int = Field(default=5, ge=1, le=120)
+    buscar_imagem_na_pagina: bool = True
+    titulo_max_caracteres: int = Field(default=90, ge=20, le=300)
+    noticia_janela_horas: int = Field(default=24, ge=1, le=168)
+    limpeza_midia_dias: int = Field(default=7, ge=1, le=365)
+
+    # Comportamento
+    retomar_apos_reinicio: bool = False
+    # Depois de uma pausa por mexida manual, religa sozinho quando ninguém troca a cena do ar por este tempo
+    # (cada nova mexida recomeça a contagem). 0 = só volta quando alguém religar.
+    retomar_pausa_manual_min: int = Field(default=5, ge=0, le=120)
+
+
+class ObsRef(BaseModel):
+    """Cena ou fonte do OBS: vale o uuid; o nome serve para reencontrar quando o uuid não existe mais."""
+
+    uuid: str = ""
+    nome: str = ""
+
+
+class CameraRole(ObsRef):
+    # Fonte de vídeo que aparece na janelinha da notícia. Vazio = o sistema descobre sozinho.
+    janela: ObsRef = ObsRef()
+
+
+class RolesConfig(BaseModel):
+    cameras: list[CameraRole] = Field(default_factory=list)
+    camera_padrao: ObsRef = ObsRef()
+    noticia: ObsRef = ObsRef(nome="NOTICIA AUTO")
+    patrocinio: ObsRef = ObsRef(nome="PATROCINIO AUTO")
+    card: ObsRef = ObsRef(nome="PATROCINIO CARD")
+    gc: ObsRef = ObsRef(nome="GC")
+
+
+ROLE_LABELS: dict[str, str] = {
+    "cameras": "Câmeras",
+    "camera_padrao": "Câmera padrão",
+    "noticia": "Cena da notícia",
+    "patrocinio": "Cena do patrocinador (vídeo e imagem)",
+    "card": "Cena do card de patrocinador",
+    "gc": "Cena do GC",
+}
+
+
+class GcConfig(BaseModel):
+    visivel: bool = True
+    relogio: bool = True
+    letreiro: bool = True
+    cartao: bool = True  # só aparece quando há programa, apresentador ou frase
+    programa: str = Field(default="", max_length=80)
+    apresentador: str = Field(default="", max_length=80)
+    frase: str = Field(default="", max_length=120)
+
+
+class SystemConfig(BaseModel):
+    """Sobrescritas feitas na tela Sistema (vazio = usa o valor do .env)."""
+
+    obs_host: str = ""
+    obs_port: int | None = Field(default=None, ge=1, le=65535)
+    obs_password: str = ""
+    public_url: str = ""
+    backup_pasta_extra: str = ""  # segunda cópia do banco, de preferência em outro disco
+
+    @field_validator("public_url")
+    @classmethod
+    def _clean_url(cls, value: str) -> str:
+        return value.strip().rstrip("/")
+
+
+M = TypeVar("M", bound=BaseModel)
+
+_MISSING = object()
+_cache: dict[str, Any] = {}
+_problems: dict[str, list[str]] = {}
+_lock = threading.Lock()
+
+KEY_AUTOMATION = "automacao"
+KEY_ROLES = "papeis"
+KEY_GC = "gc"
+KEY_SYSTEM = "sistema"
+KEY_ENGINE_STATE = "estado_motor"
+
+
+def get_raw(key: str, default: Any = None) -> Any:
+    with _lock:
+        value = _cache.get(key)
+    if value is None:
+        with db_session() as session:
+            row = session.get(Setting, key)
+            value = _MISSING if row is None or row.value is None else row.value
+        with _lock:
+            _cache[key] = value
+    return default if value is _MISSING else copy.deepcopy(value)
+
+
+def set_raw(key: str, value: Any) -> None:
+    with db_session() as session:
+        row = session.get(Setting, key)
+        if row is None:
+            session.add(Setting(key=key, value=value))
+        else:
+            row.value = value
+    with _lock:
+        _cache[key] = _MISSING if value is None else copy.deepcopy(value)
+
+
+def load(key: str, model: type[M]) -> M:
+    """Configuração guardada. Um campo inválido volta ao padrão e os outros continuam valendo."""
+    raw = get_raw(key, {})
+    try:
+        value = model.model_validate(raw)
+        ignored: list[str] = []
+    except ValidationError:
+        value, ignored = _salvage(model, raw)
+    if _problems.get(key, []) != ignored:
+        _problems[key] = ignored
+        if ignored:
+            log.warning("Configuração '%s': campos inválidos ignorados: %s", key, ", ".join(ignored))
+    return value
+
+
+def _salvage(model: type[M], raw: dict[str, Any]) -> tuple[M, list[str]]:
+    """Tira só o que não valida (um item de lista, um campo de dentro) até o resto ser aceito."""
+    data = copy.deepcopy(raw)
+    ignored: list[str] = []
+    while True:
+        try:
+            return model.model_validate(data), ignored
+        except ValidationError as exc:
+            # de trás para frente: tirar o item 0 de uma lista mudaria a posição dos seguintes
+            paths = sorted({error["loc"] for error in exc.errors()}, reverse=True,
+                           key=lambda path: [(part, "") if isinstance(part, int) else (-1, part) for part in path])
+            dropped = [path for path in paths if _drop(data, path)]
+            if not dropped:
+                return model(), ["todos os campos"]
+            ignored += [".".join(str(part) for part in path) for path in dropped]
+
+
+def _drop(data: Any, path: tuple[int | str, ...]) -> bool:
+    for part in path[:-1]:
+        try:
+            data = data[part]
+        except (KeyError, IndexError, TypeError):
+            return False
+    try:
+        del data[path[-1]]
+    except (KeyError, IndexError, TypeError):
+        return False
+    return True
+
+
+def problems() -> dict[str, list[str]]:
+    """Campos guardados que foram ignorados por estarem inválidos (para avisar no painel)."""
+    return {key: list(fields) for key, fields in _problems.items() if fields}
+
+
+def save(key: str, value: BaseModel) -> None:
+    set_raw(key, value.model_dump(mode="json"))
+
+
+def clear_cache() -> None:
+    with _lock:
+        _cache.clear()
+        _problems.clear()
+
+
+def automation() -> AutomationConfig:
+    return load(KEY_AUTOMATION, AutomationConfig)
+
+
+def roles() -> RolesConfig:
+    return load(KEY_ROLES, RolesConfig)
+
+
+def gc() -> GcConfig:
+    return load(KEY_GC, GcConfig)
+
+
+def system() -> SystemConfig:
+    return load(KEY_SYSTEM, SystemConfig)

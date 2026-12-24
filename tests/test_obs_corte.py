@@ -1,0 +1,171 @@
+"""Troca de cena feita pelo sistema: entra com a transição dele e devolve tudo o que era do operador."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.obs.client import ObsError
+from app.obs.switcher import DRY_CUT, Switcher
+from app.settings_store import TransitionConfig
+from tests.conftest import eventually
+
+FADE = TransitionConfig(tipo="fade", duracao_ms=80)
+
+
+@pytest.fixture
+def sim(simulator):
+    """O operador usa corte seco, com 300 ms guardados no Esmaecer. Cada cena tem a sua câmera."""
+    sim = simulator.sim
+    sim.add_scene("ARTE")
+    sim.add_input("fundo da arte", "color_source", sim.scene("ARTE"))
+    return sim
+
+
+def scene(obs, name):
+    return obs.state.scene_by_name(name)
+
+
+async def _ready(obs):
+    await eventually(lambda: scene(obs, "ARTE"))
+    return Switcher(obs)
+
+
+def assert_operator_setup(sim):
+    assert (sim.transition, sim.duration_ms) == ("Cortar", 300)
+
+
+async def test_entra_esmaecendo_e_devolve_a_transicao(obs, sim):
+    switcher = await _ready(obs)
+    used = []
+    sim.once("SceneTransitionStarted", lambda: used.append((sim.transition, sim.duration_ms)))
+    result = await switcher.cut(scene(obs, "ARTE"), FADE)
+    assert result.before.name == "CAM FRENTE"
+    assert used == [("Esmaecer", 80)]
+    assert sim.on_screen == "ARTE"
+    assert_operator_setup(sim)
+
+
+async def test_corte_seco_com_o_operador_no_esmaecer(obs, sim):
+    switcher = await _ready(obs)
+    sim.transition, sim.duration_ms = "Esmaecer", 700
+    await obs.refresh()
+    await switcher.cut(scene(obs, "ARTE"), DRY_CUT)
+    assert sim.on_screen == "ARTE"
+    assert (sim.transition, sim.duration_ms) == ("Esmaecer", 700)
+
+
+@pytest.mark.parametrize("operator", ["Cortar", "Esmaecer"])
+async def test_modo_estudio_devolve_o_preview(obs, sim, simulator, operator):
+    switcher = await _ready(obs)
+    sim.transition = operator
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    lado, frente = sim.scene("CAM LADO").uuid, sim.scene("CAM FRENTE").uuid
+    sim.preview = lado
+    await switcher.cut(scene(obs, "ARTE"), FADE, give_back_preview=True)
+    assert (sim.on_screen, sim.preview) == ("ARTE", lado)
+    await switcher.cut(scene(obs, "CAM FRENTE"), FADE, give_back_preview=True)
+    assert (sim.on_screen, sim.preview) == ("CAM FRENTE", lado)
+    assert (sim.transition, sim.duration_ms) == (operator, 300)
+    # sem pedir, fica como o OBS faz: a cena que saiu vai para o preview
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    await eventually(lambda: sim.preview == frente)
+
+
+async def test_preview_que_o_operador_trocou_no_meio_fica(obs, sim, simulator):
+    switcher = await _ready(obs)
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    sim.preview = sim.scene("CAM FRENTE").uuid
+    other = simulator.run(lambda: sim.add_scene("VINHETA")).uuid
+    sim.once("CurrentPreviewSceneChanged", lambda: setattr(sim, "preview", other))
+    await switcher.cut(scene(obs, "ARTE"), FADE, give_back_preview=True)
+    assert sim.preview == other
+
+
+async def test_transicao_propria_da_cena_e_tirada_e_devolvida(obs, sim):
+    switcher = await _ready(obs)
+    sim.scene("ARTE").override = ("Esmaecer", 900)
+    overrides = []
+    sim.once("SceneTransitionStarted", lambda: overrides.append(sim.scene("ARTE").override))
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    assert overrides == [None]
+    assert sim.scene("ARTE").override == ("Esmaecer", 900)
+
+
+async def test_operador_corta_no_meio_da_transicao(obs, sim):
+    switcher = await _ready(obs)
+    lado = sim.scene("CAM LADO").uuid
+    sim.once("SceneTransitionStarted", lambda: sim.cut(lado))
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    assert sim.on_screen == "CAM LADO"
+    assert_operator_setup(sim)
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+async def test_modo_estudio_ignora_o_corte_no_meio_e_o_sistema_refaz(obs, sim, simulator, duplicate):
+    switcher = await _ready(obs)
+    sim.duplicate = duplicate
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    lado = sim.scene("CAM LADO").uuid
+    sim.once("SceneTransitionStarted", lambda: sim.cut(lado))
+    await switcher.cut(scene(obs, "ARTE"), FADE)
+    # sem o conserto, o OBS diria CAM LADO com a arte ainda na tela
+    assert (obs.state.program.name, sim.on_screen) == ("CAM LADO", "CAM LADO")
+    assert_operator_setup(sim)
+
+
+async def test_espera_a_transicao_que_ja_estava_rodando(obs, sim, simulator):
+    switcher = await _ready(obs)
+    sim.transition, sim.duration_ms = "Esmaecer", 150
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await eventually(lambda: obs.in_transition)
+    result = await switcher.cut(scene(obs, "ARTE"), FADE)
+    assert result.before.name == "CAM LADO"
+    assert (sim.transition, sim.duration_ms) == ("Esmaecer", 150)
+
+
+async def test_cancelar_quem_pediu_nao_deixa_nada_pela_metade(obs, sim):
+    switcher = await _ready(obs)
+    asking = asyncio.create_task(switcher.cut(scene(obs, "ARTE"), FADE))
+    await eventually(lambda: sim.running is not None)
+    asking.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asking
+    await eventually(lambda: not switcher._running)
+    assert sim.on_screen == "ARTE"
+    assert_operator_setup(sim)
+
+
+async def test_anota_o_que_e_do_operador_antes_de_mexer(obs, sim, simulator):
+    switcher = await _ready(obs)
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    await eventually(lambda: obs.state.studio_mode)
+    notes = []
+    await switcher.cut(scene(obs, "ARTE"), FADE, give_back_preview=True,
+                       remember=lambda setup: notes.append((setup and setup.to_json(), sim.transition, sim.duration_ms)))
+    first, second, last = notes
+    assert first[0]["transition"] == "Cortar" and first[1:] == ("Cortar", 300)
+    assert second[0]["duration_ms"] == 300 and second[2] == 300
+    assert last[0] is None and last[1:] == ("Cortar", 300)
+
+
+async def test_queda_no_meio_mantem_a_anotacao(obs, sim, simulator):
+    switcher = await _ready(obs)
+    notes = []
+    def crash():
+        sim.password = "outra"  # não deixa reconectar no meio do teste
+        return sim.drop_clients()
+
+    sim.once("SceneTransitionStarted", crash)
+    with pytest.raises(ObsError):
+        await switcher.cut(scene(obs, "ARTE"), FADE, remember=notes.append)
+    assert notes[-1] is not None
+
+
+async def test_cortar_para_a_cena_que_ja_esta_no_ar(obs, sim):
+    switcher = await _ready(obs)
+    count = len(sim.picture_log)
+    await switcher.cut(scene(obs, "CAM FRENTE"), FADE)
+    assert len(sim.picture_log) == count
+    assert_operator_setup(sim)

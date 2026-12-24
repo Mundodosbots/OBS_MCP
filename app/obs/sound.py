@@ -1,0 +1,82 @@
+"""O som da rádio não pode parar.
+
+No OBS, uma fonte de áudio que está dentro de uma cena fica muda quando outra cena vai ao ar. Só os aparelhos de
+Configurações > Áudio tocam em todas. Então, antes de uma cena do sistema entrar, toda fonte com som da cena que está
+no ar também é ligada nela, fora da tela. A fonte tem de aparecer uma vez só: repetida na mesma cena, soaria dobrada.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from app.obs.items import OFF_SCREEN_X, add_item, enable_item, read_items, shown_sources
+from app.obs.service import ObsService
+from app.obs.state import Source
+
+SILENCE_DB = -60.0
+
+
+async def audible(obs: ObsService, scene_uuid: str, *, off_screen: bool = True) -> dict[str, Source]:
+    """Fontes ligadas na cena que têm som, por uuid. As silenciadas entram: o operador pode reabrir a qualquer hora."""
+    found: dict[str, Source] = {}
+    for shown in await shown_sources(obs, scene_uuid, off_screen=off_screen):
+        source = shown.source
+        if not source.has_audio or source.uuid in found:
+            continue
+        if source.kind == "browser_source":  # página só tem som no OBS quando "Controlar áudio via OBS" está marcado
+            settings = (await obs.call("GetInputSettings", inputUuid=source.uuid))["inputSettings"]
+            if not settings.get("reroute_audio"):
+                continue
+        found[source.uuid] = source
+    return found
+
+
+async def missing(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]:
+    """Fontes com som da primeira cena que se calariam na segunda."""
+    needed, present = await audible(obs, from_uuid), await audible(obs, to_uuid)
+    return [source for uuid, source in needed.items() if uuid not in present]
+
+
+async def carry(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]:
+    """Deixa a segunda cena com o mesmo som da primeira. Devolve as fontes que não estavam lá e foram postas."""
+    needed = await audible(obs, from_uuid)
+    done = set(await audible(obs, to_uuid, off_screen=False))  # já soam por estarem na própria cena
+    for item in await read_items(obs, to_uuid):
+        if not item.off_screen:
+            continue
+        wanted = item.uuid in needed and item.uuid not in done
+        if wanted:
+            done.add(item.uuid)
+        if item.enabled != wanted:
+            await enable_item(obs, to_uuid, item.id, wanted)
+    added = [source for uuid, source in needed.items() if uuid not in done]
+    for source in added:
+        await add_item(obs, to_uuid, source.uuid, {"positionX": OFF_SCREEN_X}, index=0, locked=True)
+    return added
+
+
+@dataclass(frozen=True)
+class SoundCheck:
+    """Resultado da medição do som que está indo ao ar."""
+
+    sources: list[tuple[str, float]]  # nome e pico em dB, do mais alto para o mais baixo
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.sources) and self.sources[0][1] > SILENCE_DB
+
+    @property
+    def text(self) -> str:
+        if not self.sources:
+            return "Nenhuma fonte de som está tocando no OBS."
+        listed = ", ".join(f"{name} ({level:.0f} dB)" for name, level in self.sources[:4] if level > SILENCE_DB)
+        return f"Som no ar: {listed}." if self.ok else "As fontes de som do OBS estão em silêncio."
+
+
+async def measure(obs: ObsService, seconds: float = 1.5) -> SoundCheck:
+    """Mede o que está soando agora no OBS: aparelhos globais e fontes da cena no ar."""
+    levels = await obs.levels(seconds)
+    names = {source.uuid: source.name for source in obs.state.sources}
+    in_db = [(names.get(uuid, uuid), 20 * math.log10(peak) if peak > 0 else -100.0) for uuid, peak in levels.items()]
+    return SoundCheck(sorted(in_db, key=lambda item: -item[1]))

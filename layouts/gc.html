@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<!--
+  GC da rádio (1920x1080, fundo transparente): letreiro de notícias, relógio e cartão do programa.
+  Fica aberto o tempo todo, por cima das câmeras e das artes. Quem manda o conteúdo é o sistema, por um aviso do OBS
+  ("obsAgenteGc"), sempre com o estado inteiro. Se o sistema parar, a página segue com o que recebeu por último.
+  Lugares combinados com os outros layouts: letreiro em y >= 1000, relógio em x <= 320 e y >= 930, cartão no centro
+  (x de 640 a 1360, y de 680 a 975).
+-->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>GC</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: transparent; }
+  body { font-family: "Segoe UI", sans-serif; color: #fff; }
+  :root { --brand: linear-gradient(90deg, #f9a31a, #e8638b 50%, #b42be0); --ease: cubic-bezier(.2, .8, .2, 1); }
+  .part { position: absolute; transition: transform .6s var(--ease), opacity .4s; }
+  .part.off { opacity: 0; }
+
+  #ticker { left: 0; top: 1008px; width: 1920px; height: 72px; background: #140b20; }
+  #ticker.off { transform: translateY(80px); }
+  #ticker::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; height: 6px; background: var(--brand); }
+  #label { position: absolute; left: 0; top: 0; z-index: 1; height: 72px; padding: 0 34px 4px; line-height: 66px; font-size: 32px; font-weight: 900; letter-spacing: 1px; background: linear-gradient(90deg, #f9a31a, #e8638b); }
+  #row { position: absolute; left: 0; top: 0; height: 72px; display: flex; white-space: nowrap; will-change: transform; }
+  .headline { flex: none; padding: 0 0 4px 74px; line-height: 66px; font-size: 34px; font-weight: 600; position: relative; transition: opacity .4s; }
+  .headline::before { content: ""; position: absolute; left: 30px; top: 29px; width: 14px; height: 14px; border-radius: 50%; background: #f9a31a; }
+  .headline.gone { opacity: 0; }
+
+  #clock { left: 24px; top: 934px; width: 176px; height: 60px; border-radius: 12px; background: #140b20; text-align: center; line-height: 54px; font-size: 42px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #clock::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: 5px; height: 4px; border-radius: 2px; background: var(--brand); }
+  #clock.off { transform: translateX(-220px); }
+
+  #card { left: 640px; top: 680px; width: 720px; height: 295px; display: flex; align-items: flex-end; justify-content: center; }
+  #card.off { transform: translateY(40px); }
+  #card > div { max-width: 720px; max-height: 295px; min-width: 420px; padding: 22px 44px 26px; border-radius: 16px; background: #1a0d29; overflow: hidden; text-align: center; position: relative; }
+  #card > div::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 8px; background: var(--brand); }
+  #program { font-size: 46px; line-height: 56px; font-weight: 900; }
+  #presenter { font-size: 32px; line-height: 42px; font-weight: 600; color: #f3e9ff; }
+  #phrase { margin-top: 8px; font-size: 28px; line-height: 38px; color: #f3e9ff; }
+  .line { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+  .line:empty { display: none; }
+</style>
+</head>
+<body>
+  <div id="card" class="part off"><div>
+    <div id="program" class="line"></div>
+    <div id="presenter" class="line"></div>
+    <div id="phrase" class="line"></div>
+  </div></div>
+  <div id="clock" class="part off"></div>
+  <div id="ticker" class="part off"><div id="label">NOTÍCIAS</div><div id="row"></div></div>
+<script>
+  const SPEED = 150;          // pontos por segundo do letreiro
+  const SILENCE_MS = 30000;   // sem ouvir o sistema por este tempo, a inserção já acabou
+  const get = (id) => document.getElementById(id);
+  const row = get("row");
+  let state = null, heardAt = 0;
+  let next = 0, x = 1920, last = performance.now();
+
+  addEventListener("obsAgenteGc", (event) => {
+    state = JSON.parse(event.detail.estado);
+    heardAt = performance.now();
+    for (const item of [...row.children]) {
+      const wanted = state.noticias.includes(item.textContent);
+      if (!wanted && item.getBoundingClientRect().left > 1920) item.remove();
+      else item.classList.toggle("gone", !wanted);
+    }
+    render();
+  });
+
+  function show(id, on) { get(id).classList.toggle("off", !on); }
+
+  function render() {
+    if (!state) return;
+    const inserting = state.insercao && performance.now() - heardAt < SILENCE_MS;
+    const lines = { program: state.programa, presenter: state.apresentador, phrase: state.frase };
+    const card = state.mostrar && state.cartao && !inserting && Object.values(lines).some(Boolean);
+    // ao sumir, o texto antigo fica até o fim da animação
+    if (card) for (const [id, text] of Object.entries(lines)) if (get(id).textContent !== text) get(id).textContent = text;
+    show("card", card);
+    show("clock", state.mostrar && state.relogio);
+    show("ticker", tickerOn());
+    if (state.relogio) {
+      const options = { timeZone: state.fuso, hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+      const time = new Intl.DateTimeFormat("pt-BR", options).format(new Date());
+      if (get("clock").textContent !== time) get("clock").textContent = time;
+    }
+  }
+
+  function tickerOn() { return Boolean(state && state.mostrar && state.letreiro && state.noticias.length); }
+
+  // A fila anda sempre; o que sai pela esquerda é tirado e a próxima notícia entra pela direita, então mudar a lista
+  // não faz o texto pular.
+  function advance(now) {
+    const seconds = Math.min(now - last, 100) / 1000;
+    last = now;
+    if (tickerOn()) {
+      x -= SPEED * seconds;
+      while (row.firstChild && x + row.firstChild.offsetWidth <= 0) {
+        x += row.firstChild.offsetWidth;
+        row.firstChild.remove();
+      }
+      while (x + row.offsetWidth < 1960) {
+        const item = document.createElement("div");
+        item.className = "headline";
+        item.textContent = state.noticias[next++ % state.noticias.length];
+        row.append(item);
+        item.style.width = Math.ceil(item.getBoundingClientRect().width) + "px";
+      }
+      row.style.transform = `translateX(${x}px)`;
+    } else if (get("ticker").classList.contains("off") && row.firstChild) {
+      setTimeout(() => { if (!tickerOn()) { row.replaceChildren(); x = 1920; next = 0; } }, 700);
+    }
+    requestAnimationFrame(advance);
+  }
+
+  setInterval(render, 1000);
+  requestAnimationFrame(advance);
+</script>
+</body>
+</html>

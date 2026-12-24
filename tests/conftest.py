@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import asyncio
+import inspect
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SENHA_OBS = "senha-do-obs-simulado"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    """Ambiente isolado: pastas temporárias, banco novo e migrado, cache de configurações limpo."""
+    from app import settings_store
+    from app.config import get_settings, reset_settings_cache
+    from app.db.migrate import upgrade_to_head
+    from app.db.session import get_engine, init_engine
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("MEDIA_DIR", str(tmp_path / "media"))
+    monkeypatch.setenv("SECRET_KEY", "teste-" + "x" * 40)
+    monkeypatch.setenv("START_BACKGROUND_TASKS", "false")
+    monkeypatch.setenv("LOG_TO_FILE", "false")
+    monkeypatch.setenv("OBS_POLL_INTERVAL_S", "0.1")
+    for name in ("PUBLIC_URL", "DATABASE_URL", "OBS_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("app.obs.service.RETRY_S", 0.05)
+    monkeypatch.setattr("app.obs.service.RETRY_AUTH_S", 0.05)
+    reset_settings_cache()
+    settings = get_settings()
+    settings.ensure_dirs()
+    upgrade_to_head(settings.effective_database_url)
+    init_engine(settings.effective_database_url)
+    settings_store.clear_cache()
+    yield settings
+    settings_store.clear_cache()
+    reset_settings_cache()
+    get_engine().dispose()
+
+
+@pytest.fixture
+def simulator():
+    """OBS de mentira com duas câmeras e o som da rádio dentro das cenas."""
+    from app.obs.simulator import SimulatorThread, demo
+
+    thread = SimulatorThread(demo(SENHA_OBS)).start()
+    yield thread
+    thread.stop()
+
+
+@pytest.fixture
+def sim_env(env, simulator, monkeypatch):
+    """Ambiente com o endereço e a senha do OBS de mentira."""
+    from app.config import reset_settings_cache
+
+    monkeypatch.setenv("OBS_PORT", str(simulator.port))
+    monkeypatch.setenv("OBS_PASSWORD", SENHA_OBS)
+    reset_settings_cache()
+    yield simulator
+
+
+@pytest.fixture
+async def obs(sim_env):
+    """Serviço do OBS conectado ao OBS de mentira."""
+    from app.obs.service import ObsService
+
+    service = ObsService()
+    await service.start()
+    await eventually(lambda: service.state.connected)
+    yield service
+    await service.stop()
+
+
+async def eventually(check: Callable[[], Any | Awaitable[Any]], timeout_s: float = 10.0) -> Any:
+    """Espera a condição ficar verdadeira. O prazo só serve para o teste não ficar preso."""
+    async with asyncio.timeout(timeout_s):
+        while True:
+            result = check()
+            if inspect.isawaitable(result):
+                result = await result
+            if result:
+                return result
+            await asyncio.sleep(0.01)
+
+
+def fixture_bytes(name: str) -> bytes:
+    return (FIXTURES / name).read_bytes()
