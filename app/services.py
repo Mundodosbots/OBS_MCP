@@ -11,6 +11,7 @@ from app.auth import sessions, users
 from app.auth.oauth.service import purge_expired as purge_oauth
 from app.automation.airing import Airing
 from app.automation.engine import AutomationEngine
+from app.backup import BackupService
 from app.config import Settings
 from app.db.session import db_session
 from app.mcp.confirmation import ConfirmationStore
@@ -37,6 +38,7 @@ class Services:
         self.engine = AutomationEngine(self.obs, Airing(self.obs, self.switcher, self.gc), media_dir=settings.media_dir)
         self.collector = NewsCollector(transport=news_transport)
         self.confirmations = ConfirmationStore()
+        self.backup = BackupService(settings)
         self.started_at = now_utc()
         self._stop = asyncio.Event()
         self._tasks = BackgroundTasks()
@@ -48,11 +50,12 @@ class Services:
         self._tasks.spawn(self.collector.run_forever(self._stop), "noticias")
         self._tasks.spawn(self.gc.run_forever(self._stop), "gc")
         self._tasks.spawn(self._maintenance(), "manutencao")
+        self._tasks.spawn(self.backup.run_forever(self._stop), "copia-diaria")
 
     async def stop(self) -> None:
-        """A automação para primeiro: se houver uma inserção no ar, ela ainda precisa do OBS para voltar à câmera."""
+        """A automação para antes do OBS: se houver uma inserção no ar, ela ainda precisa dele para voltar à câmera."""
         self._stop.set()
-        await self.engine.stop()
+        await asyncio.gather(self.engine.stop(), self.backup.stop())  # juntos: o Windows dá um prazo para tudo parar
         await self._tasks.cancel()
         await self.obs.stop()
 

@@ -16,6 +16,7 @@ from app.auth import passwords
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SENHA_OBS = "senha-do-obs-simulado"
+SENHA_TESTE = "senha-de-teste-123"
 REAL_HASHER = passwords._hasher  # o custo de produção (conferido em test_acesso.py)
 
 
@@ -148,3 +149,12 @@ async def eventually(check: Callable[[], Any | Awaitable[Any]], timeout_s: float
 
 def fixture_bytes(name: str) -> bytes:
     return (FIXTURES / name).read_bytes()
+
+
+def make_user(username: str, role: str, permissions: list[str] | None = None, password: str = SENHA_TESTE) -> int:
+    from app.auth import users
+    from app.db.session import db_session
+
+    with db_session() as session:
+        return users.create_user(session, actor=None, username=username, password=password, role=role,
+                                 permissions=permissions).id
