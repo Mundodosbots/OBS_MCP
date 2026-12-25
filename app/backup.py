@@ -267,7 +267,7 @@ class BackupService:
         if not self.running:
             self._tried_at = time.monotonic()
             self._cancel.clear()
-            self._task = self._tasks.spawn(asyncio.to_thread(self._run), "copia-de-seguranca")
+            self._task = self._tasks.spawn(self._run(), "copia-de-seguranca")
         return self._task
 
     async def run_now(self, wait_s: float = 10.0) -> str:
@@ -284,22 +284,27 @@ class BackupService:
         if self.running:
             await asyncio.wait({self._task}, timeout=5)
 
-    def _run(self) -> None:
-        folders = self._folders()
-        database = database_file(self._settings)
-        for index, folder in enumerate(folders):
-            root = Path(folder.pasta)
+    async def _run(self) -> None:
+        done: dict[str, FolderStatus] = {}
+        # a lista é lida de novo a cada pasta: a segunda pode ser escolhida com a cópia já andando
+        while folder := next((f for f in self._folders() if f.pasta not in done), None):
             try:
-                self._copy_to(root, database)
-                folder.ultima, folder.erro = now_utc(), ""
-                folder.mesmo_disco = index > 0 and root.stat().st_dev == database.stat().st_dev
-                log.info("Cópia de segurança feita em %s", root)
+                await asyncio.to_thread(self._copy, folder, second=bool(done))
             except _Cancelled:
                 return
-            except (OSError, sqlite3.Error, BackupError) as exc:
-                folder.erro = reason(exc)
-                log.error("Cópia de segurança falhou em %s: %s", root, exc)
-        settings_store.set_raw(KEY_BACKUP, [f.model_dump(mode="json") for f in folders])
+            done[folder.pasta] = folder
+        settings_store.set_raw(KEY_BACKUP, [f.model_dump(mode="json") for f in done.values()])
+
+    def _copy(self, folder: FolderStatus, *, second: bool) -> None:
+        root, database = Path(folder.pasta), database_file(self._settings)
+        try:
+            self._copy_to(root, database)
+            folder.ultima, folder.erro = now_utc(), ""
+            folder.mesmo_disco = second and root.stat().st_dev == database.stat().st_dev
+            log.info("Cópia de segurança feita em %s", root)
+        except (OSError, sqlite3.Error, BackupError) as exc:
+            folder.erro = reason(exc)
+            log.error("Cópia de segurança falhou em %s: %s", root, exc)
 
     def _copy_to(self, root: Path, database: Path) -> None:
         copies = save_database(database, root)

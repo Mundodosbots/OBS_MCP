@@ -122,6 +122,20 @@ async def test_banco_e_midias_entram_nas_duas_pastas(env, tmp_path, monkeypatch)
         assert "restaurar" in (root / "LEIA-ME.txt").read_text(encoding="utf-8-sig")
 
 
+async def test_segunda_pasta_escolhida_com_a_copia_andando_entra_nela(env, tmp_path, monkeypatch):
+    service, copy_to = BackupService(env), BackupService._copy_to
+
+    def choose_meanwhile(self, root, database):
+        copy_to(self, root, database)
+        settings_store.save(KEY_SYSTEM, SystemConfig(copia_segunda_pasta=str(tmp_path / "pendrive")))
+
+    monkeypatch.setattr(BackupService, "_copy_to", choose_meanwhile)
+    service.start()
+    assert await service.run_now() == "Cópia de segurança feita."
+    assert backup.database_copies(tmp_path / "pendrive" / "copia-obs-agente")
+    assert service.status()["situacao"] == "em_dia"
+
+
 async def test_env_chave_secreta_e_senha_do_obs_nunca_entram(env, tmp_path):
     secret = "segredo-que-nao-pode-sair-daqui"
     write(env.data_dir / "secret_key", secret.encode())
