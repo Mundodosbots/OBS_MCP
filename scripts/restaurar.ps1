@@ -4,8 +4,8 @@
 
 .DESCRIPTION
   Botão direito neste arquivo > "Executar com o PowerShell". Num PC novo, rode antes o instalar.ps1 e ligue no PC o disco ou
-  pendrive da cópia. O script acha as cópias, pergunta qual usar, para o sistema, troca os dados e liga de novo. Os dados que
-  estavam em uso não são apagados: ficam guardados ao lado.
+  pendrive da cópia. O script para o sistema, acha as cópias (ou você cola o endereço da pasta), pergunta qual usar, troca os
+  dados e liga de novo. Os dados que estavam em uso não são apagados: ficam guardados ao lado.
 #>
 [CmdletBinding()]
 param(

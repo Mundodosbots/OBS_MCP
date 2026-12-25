@@ -31,7 +31,7 @@ _STALE = (KEY_ENGINE_STATE, KEY_INSERTION, KEY_SOUND_CHECK, backup.KEY_BACKUP)
 def restore(settings: Settings, origin: str = "") -> list[str]:
     """`origin` = pasta da cópia ou um arquivo da pasta `banco` (vazio = a cópia mais nova em `data\\copias`).
     Devolve o resumo do que foi feito."""
-    copy = _find_copy(Path(origin) if origin else backup.primary_root(settings))
+    copy = find_copy(Path(origin) if origin else backup.primary_root(settings))
     current = backup.database_file(settings)
     settings.ensure_dirs()
     _require_stopped(current)
@@ -74,7 +74,7 @@ def restore(settings: Settings, origin: str = "") -> list[str]:
 
 
 def find_copies(settings: Settings) -> list[Path]:
-    """Pastas de cópia deste PC e dos discos ligados a ele, a que tem a cópia mais nova primeiro."""
+    """Pastas de cópia deste PC e do começo dos discos ligados a ele, a que tem a cópia mais nova primeiro."""
     roots = {backup.primary_root(settings)}
     for drive in os.listdrives():
         for place in (backup.SECOND_NAME, f"*/{backup.SECOND_NAME}"):
@@ -86,13 +86,17 @@ def find_copies(settings: Settings) -> list[Path]:
                   key=lambda root: backup.database_copies(root)[0].name, reverse=True)
 
 
-def _find_copy(origin: Path) -> Path:
+def find_copy(origin: Path) -> Path:
+    """A cópia mais nova no lugar dado: a pasta da cópia, a `banco`, uma pasta de fora ou até o disco inteiro."""
     if origin.is_file():
         return origin
-    for root in (origin, origin / backup.SECOND_NAME, origin.parent):  # a pasta da cópia, a de fora ou a `banco`
-        if copies := backup.database_copies(root):
-            return copies[0]
-    raise BackupError(f"Não achei nenhuma cópia do banco em {origin}.")
+    roots = [origin.parent if origin.name.lower() == "banco" else origin]
+    roots += [Path(parent, name) for parent, folders, _files in os.walk(origin) for name in folders
+              if name.lower() == backup.SECOND_NAME]
+    copies = [copy for root in roots for copy in backup.database_copies(root)]
+    if not copies:
+        raise BackupError(f"Não achei nenhuma cópia do banco em {origin}.")
+    return max(copies, key=lambda copy: copy.name)
 
 
 def _require_stopped(database: Path) -> None:

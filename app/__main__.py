@@ -7,6 +7,7 @@ import asyncio
 import getpass
 import sys
 import threading
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -21,7 +22,7 @@ from app.db.models import LoginAttempt, User
 from app.db.session import db_session, init_engine
 from app.obs import local
 from app.obs.client import ObsError
-from app.restore import find_copies, restore
+from app.restore import find_copies, find_copy, restore
 
 SHUTDOWN_S = 5  # espera por conexões abertas; depois disso o modo automático devolve a câmera
 
@@ -85,20 +86,41 @@ def _pick(question: str, options: list[str]) -> int:
     print(question)
     for position, text in enumerate(options, 1):
         print(f"  {position}. {text}")
-    while len(options) > 1:
+    while True:
         answer = input("Digite o número (só Enter = o 1): ").strip() or "1"
         if answer.isdecimal() and 1 <= int(answer) <= len(options):
             return int(answer) - 1
         print("Digite só o número.")
-    return 0
+
+
+def _ask_copy_folder() -> Path:
+    print("Em que pasta está a cópia? Abra essa pasta no Explorador de Arquivos, copie o endereço da barra de cima e cole aqui.")
+    while True:
+        typed = input("Endereço da pasta (só Enter = desistir): ").strip().strip('"')
+        if not typed:
+            raise BackupError("Nenhuma cópia foi escolhida.")
+        print("Procurando...")
+        try:
+            return find_copy(Path(typed)).parent.parent
+        except BackupError as exc:
+            print(exc, "Confira o endereço e tente de novo.")
 
 
 def _choose_copy() -> str:
-    roots = find_copies(get_settings())
-    if not roots:
-        raise BackupError("Não achei nenhuma cópia neste PC nem nos discos ligados a ele.")
-    copies = database_copies(roots[_pick("Trazer a cópia de qual pasta?", [str(root) for root in roots])])
-    return str(copies[_pick("De qual dia?", [f"{made_at(copy):%d/%m/%Y às %H:%M}" for copy in copies])])
+    elsewhere, roots = "Está em outra pasta", find_copies(get_settings())
+    if len(roots) > 1:
+        picked = _pick("Trazer a cópia de qual pasta?", [*map(str, roots), elsewhere])
+        roots = roots[picked:picked + 1]
+    elif not roots:
+        print("Não achei nenhuma cópia neste PC nem no começo dos discos ligados a ele.")
+    root = roots[0] if roots else _ask_copy_folder()
+    while True:
+        copies = database_copies(root)
+        picked = _pick(f"Cópias em {root}. Trazer a de qual dia?",
+                       [*(f"{made_at(copy):%d/%m/%Y às %H:%M}" for copy in copies), elsewhere])
+        if picked < len(copies):
+            return str(copies[picked])
+        root = _ask_copy_folder()
 
 
 def restore_copy(args: argparse.Namespace) -> None:
@@ -165,7 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = commands.add_parser("restaurar", help="volta o banco e as mídias de uma cópia de segurança, com o serviço parado")
     p.add_argument("origem", nargs="?", default="",
                    help="pasta da cópia, ou um arquivo da pasta 'banco' (sem isto, a cópia mais nova deste PC)")
-    p.add_argument("--escolher", action="store_true", help="procura também nos discos ligados ao PC e pergunta qual usar")
+    p.add_argument("--escolher", action="store_true", help="procura nos discos ligados ao PC, ou na pasta que a pessoa disser, e pergunta qual usar")
     p.set_defaults(func=restore_copy)
 
     p = commands.add_parser("criar-superadmin", help="cria o usuário que manda em tudo")

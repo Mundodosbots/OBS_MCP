@@ -158,9 +158,9 @@ Nunca abra no roteador a porta do painel nem a do OBS.
 ## Atualizar
 
 Com o botão direito em `D:\OBS-AGENTE\app\scripts\atualizar.ps1`, escolha **Executar com o PowerShell**. Ele baixa a versão
-nova, guarda uma cópia do banco e troca o programa. Se algo falhar, a mensagem em vermelho diz o motivo: resolva e rode de
-novo. A transmissão não para, porque quem transmite é o OBS, mas o automático fica cerca de um minuto fora. Se ele estiver em
-uso, o script pergunta antes.
+nova, guarda a que está instalada e troca o programa. Se algo falhar no meio, a versão de antes volta sozinha, com os mesmos
+dados, e a mensagem em vermelho diz o motivo: resolva e rode de novo. A transmissão não para, porque quem transmite é o OBS,
+mas o automático fica cerca de um minuto fora. Se ele estiver em uso, o script pergunta antes.
 
 ## Cópia de segurança
 
@@ -171,7 +171,8 @@ dias.
 ligado ou uma pasta sincronizada com a nuvem). Sem ela, se o disco do PC queimar, as cópias vão junto.
 
 **Para trazer de volta:** instale o sistema no PC novo, ligue nele o disco da cópia e rode `restaurar.ps1`, na mesma pasta dos
-outros scripts. Ele acha as cópias e pergunta qual usar.
+outros scripts. Ele acha as cópias e pergunta qual usar. Se a sua não aparecer na lista, escolha **Está em outra pasta** e cole
+o endereço dela.
 
 As cenas do OBS não entram nessa cópia. No OBS, use **Coleção de cenas → Exportar coleção de cenas** e guarde o
 arquivo junto.

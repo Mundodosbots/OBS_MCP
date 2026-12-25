@@ -3,7 +3,11 @@ temporária. O que cria serviço e regra de firewall não roda aqui."""
 
 from __future__ import annotations
 
+import os
+import re
+import shutil
 import subprocess
+import venv
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -110,3 +114,156 @@ def test_acha_o_uv_instalado_na_conta_de_outro_usuario(tmp_path):
     assert powershell(f"$env:Path = ''; $env:SystemDrive = '{tmp_path}'; Find-Uv") == str(uv)
     missing = powershell(f"$env:Path = ''; $env:SystemDrive = '{tmp_path / 'vazio'}'; try {{ Find-Uv }} catch {{ $_.Exception.Message }}")
     assert "winget install" in missing
+
+
+# ------------------------------------------------------------------ atualização que falha
+# O instalar.ps1 e o atualizar.ps1 inteiros, com um Windows de mentira: serviço, permissões e resposta do sistema.
+WINDOWS = """
+$Here = '{here}'
+$Shortcut = "$Here\\atalho.url"
+function Test-Admin {{ $true }}
+function Protect-Item {{}}
+function Assert-PortFree {{}}
+function Install-WinSW {{}}
+function Find-Uv {{ "$Here\\uv.cmd" }}
+function Get-InstalledRoot {{ "$Here\\raiz" }}
+function Get-Service {{ [CmdletBinding()] param($Name)
+    New-Object PSObject -Property @{{ Status = (Get-Content "$Here\\servico.txt") }} | Add-Member ScriptMethod WaitForStatus {{}} -PassThru }}
+function Start-Service {{ [CmdletBinding()] param($Name) Set-Content "$Here\\servico.txt" "Running" }}
+function Stop-Service {{ [CmdletBinding()] param($Name, [switch]$Force) Set-Content "$Here\\servico.txt" "Stopped" }}
+function Get-Health {{
+    $version = Get-Content "$Here\\raiz\\app\\versao.txt"
+    if ((Get-Content "$Here\\servico.txt") -eq "Running" -and "$version $env:FALHA" -ne "2 sem resposta") {{
+        New-Object PSObject -Property @{{ versao = $version; automacao = "DESLIGADO"; obs = @{{ conectado = $true }} }} }} }}
+"""
+UV = """@echo off
+del .venv\\antiga.txt
+echo nova> .venv\\nova.txt
+if "%FALHA%"=="dependencias" exit /b 1
+exit /b 0
+"""
+MIGRATE = """import os, pathlib, sys
+data = pathlib.Path("../data")
+(data / "obs_agente.db").write_text("banco novo, pela metade")
+(data / "obs_agente.db-wal").write_text("resto")
+sys.exit(os.environ["FALHA"] == "banco")
+"""
+
+
+def program(folder: Path, here: Path, version: str) -> None:
+    shutil.copytree(SCRIPTS, folder / "scripts", dirs_exist_ok=True)
+    with (folder / "scripts" / "comum.ps1").open("a", encoding="utf-8") as shared:
+        shared.write(WINDOWS.format(here=here))
+    write(folder / "app" / "__main__.py", MIGRATE)
+    write(folder / "versao.txt", version)
+    write(folder / f"so-na-{version}.txt")
+    write(folder / ".gitignore", ".venv\n__pycache__\n")
+
+
+@pytest.fixture
+def installed(tmp_path) -> Path:
+    """Versão 1 instalada e no ar."""
+    root = tmp_path / "raiz"
+    program(root / "app", tmp_path, "1")
+    venv.create(root / "app" / ".venv")
+    for name in ("app/.venv/antiga.txt", "media/video.mp4", "data/secret_key", "data/copias/banco/uma.db"):
+        write(root / name)
+    write(root / "data" / "obs_agente.db", "banco com os dados")
+    write(root / ".env", f"PORT=8770\nHOST=127.0.0.1\nDATA_DIR={root / 'data'}\n")
+    write(tmp_path / "uv.cmd", UV)
+    write(tmp_path / "servico.txt", "Running")
+    (root / "servico").mkdir()
+    powershell(f"Write-ServiceXml '{SCRIPTS / 'winsw.xml'}' '{root / 'servico' / 'obs-agente.xml'}' '{root}'")
+    return root
+
+
+def contents(root: Path) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts}
+
+
+def run_script(script: Path, args: str = "", *, failing: str) -> str:
+    command = f"[Console]::OutputEncoding = [Text.Encoding]::UTF8; & '{script}' {args}; exit $LASTEXITCODE"
+    done = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+                          capture_output=True, encoding="utf-8", timeout=60, env={**os.environ, "FALHA": failing})
+    assert (done.returncode != 0) == bool(failing) and not done.stderr, done.stdout + done.stderr
+    return done.stdout
+
+
+@pytest.mark.parametrize("failing", ["dependencias", "banco", "sem resposta"])
+def test_atualizacao_que_falha_devolve_a_versao_de_antes(installed, tmp_path, failing):
+    before = contents(installed)
+    program(tmp_path / "OBS_MCP-main", tmp_path, "2")
+    out = run_script(tmp_path / "OBS_MCP-main" / "scripts" / "instalar.ps1", f"-Raiz '{installed}' -SemPerguntas", failing=failing)
+    assert "Não deu certo" in out and "voltaram" in out and "no ar de novo: versão 1" in out
+    assert contents(installed) == before  # programa, dependências, .env e banco
+
+
+def test_atualizacao_que_da_certo_nao_deixa_sobra(installed, tmp_path):
+    program(tmp_path / "OBS_MCP-main", tmp_path, "2")
+    out = run_script(tmp_path / "OBS_MCP-main" / "scripts" / "instalar.ps1", f"-Raiz '{installed}' -SemPerguntas", failing="")
+    assert "No ar: versão 2" in out and "Não deu certo" not in out
+    assert {path.name for path in installed.iterdir()} == {"app", "data", "media", "python", "servico", ".env"}
+    assert (installed / "app" / "so-na-2.txt").is_file() and not (installed / "app" / "so-na-1.txt").exists()
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="precisa do git")
+@pytest.mark.parametrize("failing", ["banco", ""])
+def test_atualizacao_de_uma_instalacao_feita_com_o_git(installed, tmp_path, failing):
+    def git(folder: Path, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(folder), "-c", "user.name=Teste", "-c", "user.email=teste@exemplo.test", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    app, online = installed / "app", tmp_path / "github"
+    git(app, "init", "-q", "-b", "main")
+    git(app, "add", "-A")
+    git(app, "commit", "-q", "-m", "versão 1")
+    git(tmp_path, "clone", "-q", str(app), str(online))
+    git(app, "remote", "add", "origin", str(online))
+    git(app, "fetch", "-q")
+    git(app, "branch", "-q", "--set-upstream-to=origin/main")
+    (online / "so-na-1.txt").unlink()
+    write(online / "versao.txt", "2")
+    git(online, "commit", "-q", "-a", "-m", "versão 2")
+    before = contents(app / "app") | {"commit": git(app, "rev-parse", "HEAD")}
+
+    out = run_script(app / "scripts" / "atualizar.ps1", failing=failing)
+    assert f"no ar{' de novo' if failing else ''}: versão {'1' if failing else '2'}".lower() in out.lower()
+    assert git(app, "status", "--porcelain") == ""
+    if failing:
+        assert contents(app / "app") | {"commit": git(app, "rev-parse", "HEAD")} == before
+        assert (installed / "data" / "obs_agente.db").read_text() == "banco com os dados"
+    assert not list(installed.glob("anterior*")) and not list(installed.glob("atualizacao*"))
+
+
+def test_sem_espaco_para_guardar_nada_muda(installed, tmp_path):
+    before = contents(installed)
+    program(tmp_path / "OBS_MCP-main", tmp_path, "2")
+    with (tmp_path / "OBS_MCP-main" / "scripts" / "comum.ps1").open("a", encoding="utf-8") as shared:
+        shared.write('function Copy-Folder { throw "disco cheio" }')
+    out = run_script(tmp_path / "OBS_MCP-main" / "scripts" / "instalar.ps1", f"-Raiz '{installed}' -SemPerguntas", failing="disco")
+    assert "Não deu certo: disco cheio" in out and "no ar de novo: versão 1" in out
+    assert contents(installed) == before
+
+
+def test_se_nem_a_volta_da_certo_diz_onde_esta_guardado(installed, tmp_path):
+    """Sem disco para devolver tudo: o que funcionava não pode ser apagado, nem pela próxima tentativa."""
+    out = powershell(WINDOWS.format(here=tmp_path) + f"""
+        $saved = Save-Previous '{installed}'
+        function Copy-Folder {{ throw "disco cheio" }}
+        Undo-Update '{installed}' $saved $true
+        $saved""")
+    saved = Path(out.splitlines()[-1])
+    assert "disco cheio" in out and f"em {saved}. Não apague" in out and "no ar" not in out.partition("disco cheio")[2]
+    assert (saved / "data" / "obs_agente.db").read_text() == "banco com os dados" and (saved / "app" / "versao.txt").is_file()
+    assert re.fullmatch(r"anterior-\d{8}_\d{6}", saved.name)
+
+
+def test_primeira_instalacao_que_falha_nao_promete_volta(tmp_path):
+    program(tmp_path / "OBS_MCP-main", tmp_path, "2")
+    write(tmp_path / "uv.cmd", "@exit /b 1")
+    write(tmp_path / "servico.txt", "Stopped")
+    shutil.copy(REPO_DIR / ".env.example", tmp_path / "OBS_MCP-main")
+    out = run_script(tmp_path / "OBS_MCP-main" / "scripts" / "instalar.ps1", f"-Raiz '{tmp_path / 'raiz'}' -SemPerguntas",
+                     failing="dependencias")
+    assert "Não deu certo" in out and "volt" not in out.partition("Não deu certo")[2]

@@ -5,7 +5,8 @@
 .DESCRIPTION
   Botão direito neste arquivo > "Executar com o PowerShell". Ele pede a permissão de administrador sozinho.
 
-  1. cria as pastas, com leitura para todos e mudança só para administradores (a dos dados, nem leitura);
+  1. cria as pastas, com leitura para todos e mudança só para administradores (a dos dados, nem leitura); se já há uma
+     versão instalada, guarda ela inteira, com o banco, e devolve tudo se algum passo daqui para a frente falhar;
   2. copia o programa para <Raiz>\app, se ele estiver em outra pasta;
   3. na primeira vez, cria o arquivo .env com uma chave secreta nova;
   4. baixa o Python 3.12 e as dependências para dentro da <Raiz>;
@@ -36,6 +37,7 @@ param(
     [switch]$AbrirFirewall,
     [switch]$SemPerguntas,
     [string]$WinSWExe = "",
+    [string]$Guardado = "",  # onde o atualizar.ps1 já guardou a versão anterior
     [switch]$Janela  # aberto pelo próprio script em outra janela: espera um Enter no fim
 )
 
@@ -46,7 +48,7 @@ if (-not (Test-Path "$PSScriptRoot\comum.ps1")) {
 . (Join-Path $PSScriptRoot "comum.ps1")
 if (-not (Test-Admin)) { Restart-AsAdmin $PSCommandPath $PSBoundParameters; exit }
 
-$failed, $restart = $false, $false
+$failed, $restart, $saved = $false, $false, $Guardado
 Push-Location
 try {
     $Source = Split-Path $PSScriptRoot -Parent
@@ -54,7 +56,7 @@ try {
     if (-not $Raiz) { $Raiz = Get-DefaultRoot $Source }
     $Raiz = [IO.Path]::GetFullPath($Raiz).TrimEnd("\")
     if (-not (Test-OwnFolder $Raiz)) { throw "A pasta $Raiz já tem outras coisas. Escolha uma só para o OBS Agente, com -Raiz." }
-    $App, $EnvFile, $FirstTime = "$Raiz\app", "$Raiz\.env", -not (Test-Path "$Raiz\.env")
+    $App, $EnvFile, $Python = "$Raiz\app", "$Raiz\.env", "$Raiz\app\.venv\Scripts\python.exe"
     if (-not $Porta) { $Porta = Get-EnvValue $EnvFile "PORT" }
     if (-not $Porta) { $Porta = $DefaultPort }
     $Uv = Find-Uv
@@ -62,16 +64,17 @@ try {
 
     Write-Step "Pastas e programa"
     $service = Get-Service $ServiceId -ErrorAction SilentlyContinue
-    $restart = $null -ne $service -and $service.Status -ne "Stopped"
+    $restart = $saved -or ($null -ne $service -and $service.Status -ne "Stopped")
     Stop-Agent
     Assert-PortFree $Porta
+    if (-not $saved -and (Test-Path $Python)) { $saved = Save-Previous $Raiz }
     foreach ($folder in "app", "data", "data\logs", "media", "python", "servico") {
         New-Item "$Raiz\$folder" -ItemType Directory -Force | Out-Null
     }
     Protect-Item $Raiz
     Protect-Item "$Raiz\data" -OnlyAdmins
     if ($Source -ne $App) { Copy-Program $Source $App }
-    if ($FirstTime) { New-EnvFile "$App\.env.example" $EnvFile $Raiz $Porta }
+    if (-not (Test-Path $EnvFile)) { New-EnvFile "$App\.env.example" $EnvFile $Raiz $Porta }
     Protect-Item $EnvFile -OnlyAdmins
     Set-EnvValue $EnvFile "PORT" $Porta
     Write-Ok "Prontos."
@@ -79,7 +82,6 @@ try {
     Write-Step "Python e dependências (na primeira vez demora alguns minutos)"
     $env:UV_PYTHON_INSTALL_DIR, $env:UV_PYTHON_PREFERENCE, $env:UV_LINK_MODE = "$Raiz\python", "only-managed", "copy"
     $env:OBS_AGENTE_ENV_FILE = $EnvFile
-    $Python = "$App\.venv\Scripts\python.exe"
     Set-Location $App
     & $Uv sync --locked --no-dev
     if ($LASTEXITCODE -ne 0) { throw "Não consegui instalar as dependências. Confira a internet e rode de novo." }
@@ -93,7 +95,7 @@ try {
         & $Python -m app criar-superadmin --se-nao-existir
         if ($LASTEXITCODE -ne 0) { throw "O usuário do painel não foi criado. Rode este script de novo." }
     }
-    if ($FirstTime -and -not $SemPerguntas) {
+    if ($null -eq $service -and -not $SemPerguntas) {
         Write-Step "Conexão com o OBS"
         if (Confirm-Yes "Usar a porta e a senha que o OBS deste PC já tem? A senha não aparece aqui." $true) {
             & $Python -m app conectar-obs
@@ -136,6 +138,7 @@ try {
     $health = Get-Health $Porta 30
     if ($null -eq $health) { throw "O sistema não respondeu em 1 minuto. O motivo deve estar em $Raiz\data\logs." }
     Write-Ok "No ar: versão $($health.versao). OBS $(if ($health.obs.conectado) { 'conectado' } else { 'ainda não conectado' })."
+    if ($saved) { Remove-Item $saved -Recurse -Force -ErrorAction SilentlyContinue }
     Write-Host ""
     Write-Host "Pronto. Abra o atalho 'Painel do OBS' na área de trabalho (ou http://localhost:$Porta) e siga os 'Primeiros passos'." `
         -ForegroundColor White
@@ -147,10 +150,7 @@ try {
     $failed = $true
     Write-Host ""
     Write-Host "Não deu certo: $($_.Exception.Message)" -ForegroundColor Red
-    if ($restart -and (Get-Service $ServiceId -ErrorAction SilentlyContinue).Status -eq "Stopped") {
-        Start-Service $ServiceId -ErrorAction SilentlyContinue
-        Write-Warn "O sistema que já estava instalado foi ligado de novo."
-    }
+    Undo-Update $Raiz $saved $restart
 } finally {
     Pop-Location
     if ($Janela) { Read-Host "`nAperte Enter para fechar" | Out-Null }

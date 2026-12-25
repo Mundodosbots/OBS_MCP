@@ -4,7 +4,8 @@
 
 .DESCRIPTION
   Botão direito neste arquivo > "Executar com o PowerShell". A live não para: quem transmite é o OBS. O sistema fica cerca
-  de um minuto fora, e por isso o script pergunta antes se o modo automático estiver ligado.
+  de um minuto fora, e por isso o script pergunta antes se o modo automático estiver ligado. Se algo falhar no meio, a
+  versão que estava instalada volta, com os mesmos dados.
 
 .PARAMETER Forcar
   Atualiza sem perguntar.
@@ -19,7 +20,7 @@ param(
 if (-not (Test-Admin)) { Restart-AsAdmin $PSCommandPath $PSBoundParameters; exit }
 
 $ZipUrl = "https://github.com/Mundodosbots/OBS_MCP/archive/refs/heads/main.zip"
-$failed = $false
+$failed, $stopped, $saved = $false, $false, ""
 try {
     $Raiz = Get-InstalledRoot
     if (-not $Raiz) { throw "O OBS Agente não está instalado neste PC. Use o instalar.ps1." }
@@ -37,8 +38,13 @@ try {
         if (git -C $App status --porcelain --untracked-files=no) { throw "Há arquivos do programa alterados à mão em $App. Desfaça antes." }
         git -C $App fetch --quiet
         if ($LASTEXITCODE -ne 0) { throw "Não consegui falar com o GitHub. Confira a internet." }
-        if ((git -C $App rev-list --count "HEAD..@{upstream}") -eq "0") { Write-Ok "Este PC já está com a versão mais nova."; exit }
+        if ($null -ne $health -and (git -C $App rev-list --count "HEAD..@{upstream}") -eq "0") {
+            Write-Ok "Este PC já está com a versão mais nova."
+            exit
+        }
+        $stopped = $true
         Stop-Agent
+        $saved = Save-Previous $Raiz
         git -C $App merge --ff-only --quiet "@{upstream}"
         if ($LASTEXITCODE -ne 0) { throw "O git não conseguiu passar para a versão nova." }
         $NewVersion = $App
@@ -50,14 +56,14 @@ try {
         $NewVersion = (Get-ChildItem $Folder -Directory | Select-Object -First 1).FullName
     }
     Write-Ok "Baixada."
-    & "$NewVersion\scripts\instalar.ps1" -Raiz $Raiz -SemPerguntas
-    $failed = $LASTEXITCODE -ne 0
+    & "$NewVersion\scripts\instalar.ps1" -Raiz $Raiz -SemPerguntas -Guardado $saved
+    $failed = $LASTEXITCODE -ne 0  # se falhou, ele mesmo já devolveu a versão de antes
 } catch {
     $failed = $true
     Write-Host ""
     Write-Host "Não deu certo: $($_.Exception.Message)" -ForegroundColor Red
+    if ($stopped) { Undo-Update $Raiz $saved $true }
 } finally {
-    if ($failed) { Start-Service $ServiceId -ErrorAction SilentlyContinue }  # a versão de antes, se ela ainda abrir
     if ($Folder) { Remove-Item $Zip, $Folder -Recurse -Force -ErrorAction SilentlyContinue }
     if ($Janela) { Read-Host "`nAperte Enter para fechar" | Out-Null }
 }

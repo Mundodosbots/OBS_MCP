@@ -72,11 +72,16 @@ function Find-Uv {
     throw "Falta o programa 'uv'. Abra o Terminal do Windows, cole este comando, aperte Enter e rode este script de novo:`n`n    winget install --id=astral-sh.uv -e`n"
 }
 
+function Copy-Folder([string]$From, [string]$To, [string[]]$Except = @()) {
+    # Deixa <To> igual a <From>, menos o que estiver em $Except (opções do robocopy).
+    robocopy $From $To /MIR /MT /R:2 /W:2 /NFL /NDL /NJH /NJS /NP @Except | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "Não consegui copiar $From para $To. O disco está cheio, ou há um arquivo em uso." }
+}
+
 function Copy-Program([string]$Source, [string]$App) {
-    # Deixa <App> igual a <Source>, sem mexer no Python que já está instalado lá dentro.
+    # Sem mexer no Python que já está instalado lá dentro.
     if (Test-Path "$App\.git") { throw "A instalação em $App veio do git. Para atualizar, rode $App\scripts\atualizar.ps1." }
-    robocopy $Source $App /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS /NP /XF .env /XD .git .venv .pytest_cache __pycache__ data media python servico | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "Não consegui copiar o programa para $App." }
+    Copy-Folder $Source $App @("/XF", ".env", "/XD", ".git", ".venv", ".pytest_cache", "__pycache__", "data", "media", "python", "servico")
     Get-ChildItem $App\scripts | Unblock-File  # tira a marca de "veio da internet"
 }
 
@@ -148,6 +153,51 @@ function Stop-Agent {
     Write-Host "    Parando o sistema. Se houver notícia ou patrocinador no ar, ele volta para a câmera antes."
     Stop-Service $ServiceId -Force -WarningAction SilentlyContinue
     $service.WaitForStatus("Stopped", [TimeSpan]::FromMinutes(1))
+}
+
+# ------------------------------------------------------------------ volta atrás
+function Save-Previous([string]$Root) {
+    # Guarda o que funciona (programa com as dependências, .env e banco), com o sistema parado, antes de mexer nele.
+    # Devolve a pasta. O nome é novo a cada vez: uma que não pôde ser devolvida nunca é coberta pela seguinte.
+    $saved, $data = "$Root\anterior-$(Get-Date -Format yyyyMMdd_HHmmss)", (Get-EnvValue "$Root\.env" "DATA_DIR")
+    Write-Host "    Guardando a versão que está instalada, para voltar atrás se algo falhar."
+    New-Item "$saved\data" -ItemType Directory -Force | Out-Null
+    try {
+        Protect-Item $saved -OnlyAdmins  # a chave secreta e o banco também vão
+        Copy-Folder "$Root\app" "$saved\app"
+        Copy-Item "$Root\.env" $saved
+        Copy-Item "$data\obs_agente.db*" "$saved\data"
+    } catch {
+        Remove-Item $saved -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    return $saved
+}
+
+function Undo-Update([string]$Root, [string]$Saved, [bool]$WasRunning) {
+    # Depois de uma falha: devolve o que Save-Previous guardou, liga de novo e diz o que aconteceu de verdade.
+    if ($Saved) {
+        try {
+            Stop-Agent
+            Copy-Item "$Saved\.env" "$Root\.env" -Force
+            $data = Get-EnvValue "$Root\.env" "DATA_DIR"
+            Remove-Item "$data\obs_agente.db*" -Force  # com os -wal e -shm, que estragariam o banco devolvido
+            Copy-Item "$Saved\data\*" $data
+            Copy-Folder "$Saved\app" "$Root\app"
+            Write-ServiceXml "$Root\app\scripts\winsw.xml" "$Root\servico\$ServiceId.xml" $Root
+        } catch {
+            Write-Warn "E não consegui devolver a versão de antes: $($_.Exception.Message)"
+            Write-Warn "Ela está guardada, com os dados, em $Saved. Não apague essa pasta. Reinicie o PC e rode este script de novo."
+            return
+        }
+        Remove-Item $Saved -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Warn "O programa e os dados que já estavam instalados voltaram para o lugar."
+    }
+    if (-not $WasRunning) { return }
+    Start-Service $ServiceId -ErrorAction SilentlyContinue
+    $health = Get-Health (Get-EnvValue "$Root\.env" "PORT") 30
+    if ($null -ne $health) { Write-Warn "O sistema está no ar de novo: versão $($health.versao)." }
+    else { Write-Warn "O sistema não está respondendo. O motivo deve estar em $Root\data\logs." }
 }
 
 function Get-Health([int]$Port, [int]$Tries = 1) {

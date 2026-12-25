@@ -144,10 +144,37 @@ def test_restaurar_perguntando_qual(flash_drive, env, tmp_path, monkeypatch, typ
     typed[0].extend(["7", "2", ""])
     assert cli.main(["restaurar", "--escolher"]) == 0
     out = capsys.readouterr().out
-    assert f"2. {flash_drive / backup.SECOND_NAME}" in out and "Digite só o número" in out
+    assert f"2. {flash_drive / backup.SECOND_NAME}" in out and "3. Está em outra pasta" in out and "Digite só o número" in out
     assert "1. 31/01/2026 às 03:00" in out and "2. 30/01/2026 às 03:00" in out
     with db_session() as session:
         assert session.query(Sponsor).one().name == "Padaria Exemplo"
+
+
+@pytest.mark.parametrize("folder", ["Backup/Radio", "Users/ana/OneDrive/Copia"])
+@pytest.mark.parametrize("answer", ['"{copy}"', "{copy}/copia-obs-agente", "{copy}/copia-obs-agente/banco", "{drive}"])
+def test_restaurar_dizendo_a_pasta(flash_drive, env, tmp_path, monkeypatch, typed, capsys, folder, answer):
+    """A cópia está mais fundo do que o sistema procura: a pessoa cola o endereço (com as aspas do Windows, ou só o disco)."""
+    drive = tmp_path / "disco"
+    copy = drive / folder
+    copy.parent.mkdir(parents=True)
+    flash_drive.rename(copy)
+    shutil.rmtree(backup.primary_root(env))
+    monkeypatch.setattr("app.restore.os.listdrives", lambda: [str(drive)])
+    (tmp_path / "vazia").mkdir()
+    typed[0].extend([str(tmp_path / "vazia"), "X:\\não existe", answer.format(copy=copy, drive=drive), "1"])
+    assert cli.main(["restaurar", "--escolher"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("Confira o endereço") == 2 and f"Cópia restaurada: {copy}" in out
+
+
+def test_restaurar_de_outra_pasta_ou_desistir(flash_drive, env, monkeypatch, typed, capsys):
+    monkeypatch.setattr("app.restore.os.listdrives", list)
+    typed[0].extend(["2", str(flash_drive), "1"])  # a deste PC foi achada, mas não é a que a pessoa quer
+    assert cli.main(["restaurar", "--escolher"]) == 0
+    assert f"Cópia restaurada: {flash_drive}" in capsys.readouterr().out
+    typed[0].extend(["2", ""])
+    assert cli.main(["restaurar", "--escolher"]) == 1
+    assert "Nenhuma cópia foi escolhida" in capsys.readouterr().err
 
 
 def test_restaurar_por_cima_de_um_banco_estragado(flash_drive, env, capsys):
