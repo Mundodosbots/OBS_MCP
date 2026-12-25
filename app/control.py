@@ -24,7 +24,7 @@ from app.net import DownloadError
 from app.news.images import ImageError, download
 from app.obs import layouts, policy, resolver, scenes, sound
 from app.obs.client import ObsError
-from app.obs.items import enable_item, read_items, scenes_inside, shown_sources
+from app.obs.items import delete_source, enable_item, read_items, scenes_inside, shown_sources
 from app.obs.state import ObsState, Scene, Source
 from app.obs.switcher import DRY_CUT
 from app.redact import has_hidden, mask_data
@@ -462,7 +462,7 @@ async def removable_source(services: Services, ref: str) -> Source:
 
 async def remove_source(services: Services, ref: str) -> str:
     source = await removable_source(services, ref)
-    await services.obs.call("RemoveInput", inputUuid=source.uuid)
+    await delete_source(services.obs, source)
     return f"Fonte '{source.name}' apagada de todas as cenas do OBS."
 
 

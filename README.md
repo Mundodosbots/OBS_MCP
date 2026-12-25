@@ -179,6 +179,7 @@ arquivo junto.
 | "A senha do OBS não confere" | Em **Sistema**, clique em **Ler a porta e a senha do OBS deste PC**. |
 | "Sem conexão com o OBS" | Abra o OBS. Se ele já está aberto, confira se **Ativar servidor WebSocket** está marcado. |
 | O OBS abriu em modo de segurança | Nesse modo o servidor WebSocket não liga. Feche o OBS e abra normalmente. |
+| "O OBS travou ao trocar de coleção de cenas" | É um defeito do próprio OBS, e raro. Feche o OBS e abra de novo. |
 | A rádio fica muda em uma câmera | Com a câmera que tem som no ar, Início → **Medir agora** e depois **Levar o som**. |
 | O som ficou dobrado | A mesma fonte está em dois lugares: no OBS, tire a que está em **Configurações → Áudio** ou a que está dentro da cena. |
 | "A imagem no ar não acompanhou a troca de cena" | No OBS, em modo estúdio, clique na engrenagem ao lado das transições e desmarque **Duplicar fontes**. |
@@ -213,9 +214,10 @@ rode `desinstalar.ps1`; os dados ficam.
 
 **Testado** com OBS 32.2.2 no Windows 11, com vídeos no lugar das câmeras e gravando a saída para medir: som contínuo durante as
 entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e desligado,
-operador cortando no meio, PÂNICO, OBS fechado e aberto de novo, sistema parado e derrubado no meio de uma entrada. Além disso,
-mais de 500 testes automáticos rodam contra um OBS simulado, e a instalação, a atualização (também falhando no meio) e a volta
-de uma cópia foram ensaiadas do começo ao fim com o serviço do Windows, o firewall e as permissões de mentira.
+operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado e aberto de novo, sistema parado
+e derrubado no meio de uma entrada. Além disso, mais de 600 testes automáticos rodam contra um OBS simulado, e a instalação, a
+atualização (também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o serviço do Windows, o
+firewall e as permissões de mentira.
 
 **Ainda não testado:**
 

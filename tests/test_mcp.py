@@ -280,7 +280,11 @@ def test_todas_as_ferramentas_funcionam(agent):
         use(end)
         assert not getattr(sim, field)
     use("mostrar_fonte", cena="CAM FRENTE", fonte="Vinheta", visivel=False)  # no ar, ele recusa apagar
-    use("remover_fonte", fonte="Vinheta")
+    lado = sim.scene("CAM LADO")
+    for scene in (lado, sim.add_group("Vinhetas", lado)):
+        sim.add_item(scene, sim.input("Vinheta").uuid)
+    use("remover_fonte", fonte="Vinheta")  # só o pedido de apagar a deixaria nas cenas que não estão aparecendo
+    assert "Vinheta" not in {source.name for source in sim.inputs.values()}
     use("remover_cena", cena="AVULSA")
     assert "AVULSA" not in {s.name for s in sim.scenes.values()}
     assert "32.2.2" in use("funcao_obs", pedido="GetVersion")

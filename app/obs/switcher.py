@@ -130,7 +130,9 @@ class Switcher:
                 if setup.preview and picked:
                     setup.preview = picked[-1]
                     remember(setup)
-                if only_from is None or before == only_from:  # senão, quem pediu é que decide para onde voltar
+                # Se alguém cortou no último instante, quem pediu é que decide para onde voltar, a não ser que a pessoa já
+                # tenha escolhido outra cena: essa fica, e a imagem tem de ser a dela.
+                if only_from is None or before == only_from or (await self.obs.fresh()).program != scene:
                     entered = {scene} if before in (None, state.program) else {scene, before}
                     await self._unfreeze(entered, state.collection, setup, remember)
             finally:

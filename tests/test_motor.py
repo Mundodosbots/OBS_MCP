@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -15,6 +16,7 @@ from PIL import Image
 from app import control, settings_store
 from app.auth.permissions import SYSTEM_PRINCIPAL
 from app.automation import content
+from app.automation.airing import Step
 from app.automation.engine import Mode, PreconditionFailed
 from app.db.models import AuditLog, DisplayLog, NewsItem, Sponsor
 from app.db.session import db_session
@@ -441,6 +443,38 @@ async def test_corte_no_ultimo_instante_antes_da_entrada(engine, sim, simulator,
     assert last_display().result == "interrompido"
 
 
+@pytest.mark.parametrize("studio", [False, True], ids=["normal", "estúdio"])
+@pytest.mark.parametrize("instant", ["no começo", "no fim"])
+@pytest.mark.parametrize("moment", ["entrada", "volta"])
+async def test_operador_corta_junto_com_o_sistema_e_muda_de_ideia(engine, sim, simulator, moment, instant, studio):
+    """Ele corta no instante em que o sistema ia cortar e, durante o nosso esmaecer, escolhe outra cena: vale a última."""
+    add_news()
+    simulator.run(lambda: sim.add_scene("INTERVALO"))
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": studio}))
+    if moment == "volta":
+        engine.insert_news_now()
+        await on_air(engine)
+    original = sim.r_SetCurrentSceneTransitionDuration
+
+    def change_mind() -> None:
+        sim.cut(sim.scene("INTERVALO").uuid)
+
+    def cut_first(data):
+        sim.r_SetCurrentSceneTransitionDuration = original
+        sim.cut(sim.scene("CAM LADO").uuid)
+        sim.later(0.01, change_mind if instant == "no começo" else lambda: sim.once("SceneTransitionVideoEnded", change_mind))
+        return original(data)
+
+    sim.r_SetCurrentSceneTransitionDuration = cut_first
+    if moment == "entrada":
+        engine.insert_news_now()
+    engine.airing.sleep.release()
+    await finished(engine)
+    await eventually(lambda: sim.running is None)
+    assert_all_given_back(sim, "INTERVALO")
+    assert sim.scenes[sim.program].name == "INTERVALO"
+
+
 async def test_corte_na_hora_da_volta_fica_com_o_operador(engine, services, sim):
     add_news()
     simulator_cut = sim.scene("CAM LADO").uuid
@@ -772,28 +806,92 @@ def put_below(sim, scene: str, neighbour: str) -> None:
     sim.scenes = {s.uuid: s for s in order}
 
 
-@pytest.mark.parametrize("studio", [False, True])
+@pytest.fixture
+def insertion(engine, sim, simulator, add_video):
+    """Prepara a inserção que usa a cena, com `neighbour` logo abaixo dela no OBS. Devolve como pôr no ar e como apagar."""
+    def arrange(scene: str, neighbour: str, *, studio: bool, in_window: bool):
+        simulator.run(lambda: put_below(sim, scene, neighbour))
+        simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": studio}))
+        sim.preview = sim.scene("CAM LADO").uuid if studio else ""
+        if scene == "NOTICIA AUTO":
+            add_news()
+            insert = engine.insert_news_now
+        elif scene == "PATROCINIO AUTO":
+            insert = partial(engine.insert_sponsor_now, add_video("Mercado Exemplo", 5).id)
+        else:
+            card = sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "card"})
+            insert = partial(engine.insert_sponsor_now, card.id)
+
+        def remove() -> None:
+            if studio and in_window:  # para apagar, a pessoa clica na cena, e o OBS a põe no preview
+                sim.preview = sim.scene(scene).uuid
+            sim.remove_scene(sim.scene(scene), in_window=in_window)
+
+        return insert, remove
+
+    return arrange
+
+
+@pytest.mark.parametrize("in_window", [False, True], ids=["pedido", "janela"])
+@pytest.mark.parametrize("studio", [False, True], ids=["normal", "estúdio"])
 @pytest.mark.parametrize(("scene", "neighbour"), [("NOTICIA AUTO", "GC"), ("NOTICIA AUTO", "PATROCINIO AUTO"),
-                                                  ("PATROCINIO CARD", "GC")])
-async def test_cena_da_insercao_apagada_no_ar(engine, services, sim, simulator, scene, neighbour, studio):
+                                                  ("PATROCINIO AUTO", "GC"), ("PATROCINIO CARD", "GC")])
+async def test_cena_da_insercao_apagada_no_ar(engine, sim, simulator, insertion, scene, neighbour, studio, in_window):
     """O OBS põe no ar a vizinha da lista. Uma cena do sistema ali não foi escolha de ninguém: o GC é um fundo preto, e
     PATROCINIO AUTO é um anúncio velho. No modo estúdio, a imagem apagada continua na tela."""
-    simulator.run(lambda: put_below(sim, scene, neighbour))
-    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": studio}))
-    sim.preview = sim.scene("CAM LADO").uuid if studio else ""
-    add_news()
-    if scene == "NOTICIA AUTO":
-        engine.insert_news_now()
-    else:
-        engine.insert_sponsor_now(sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "card"}).id)
-    await on_air(engine)
-    if studio:
-        sim.preview = sim.scene(scene).uuid  # para apagar, o operador clica nela, e o OBS a põe no preview
-    simulator.run(lambda: sim.r_RemoveScene({"sceneName": scene}))
+    insert, remove = insertion(scene, neighbour, studio=studio, in_window=in_window)
+    insert()
+    await eventually(lambda: engine.airing.step == Step.NO_AR)
+    simulator.run(remove)
     await finished(engine)
     assert_all_given_back(sim)
     assert last_display().result == "interrompido"
     assert not studio or monitors(sim) == ("CAM FRENTE", "CAM LADO")
+
+
+@pytest.mark.parametrize("in_window", [False, True], ids=["pedido", "janela"])
+@pytest.mark.parametrize("studio", [False, True], ids=["normal", "estúdio"])
+@pytest.mark.parametrize("moment", ["entrada", "volta"])
+@pytest.mark.parametrize("scene", ["NOTICIA AUTO", "PATROCINIO CARD"])
+async def test_cena_da_insercao_apagada_no_meio_do_esmaecer(engine, sim, insertion, scene, moment, studio, in_window):
+    """Na entrada o OBS corta o esmaecer e põe a vizinha no ar; no modo estúdio ele vai até o fim, sem cena nenhuma no ar."""
+    insert, remove = insertion(scene, "GC", studio=studio, in_window=in_window)
+    engine.airing.sleep.release()
+    if moment == "volta":
+        sim.once("SceneTransitionStarted", lambda: sim.once("SceneTransitionStarted", remove))
+    else:
+        sim.once("SceneTransitionStarted", remove)
+    insert()
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert not studio or monitors(sim)[1] in ("CAM FRENTE", "CAM LADO")
+    assert last_display().result == ("exibido" if moment == "volta" else "interrompido")
+
+
+async def test_insercao_que_percebe_o_corte_sozinha_desfaz_tudo_na_hora(engine, sim, simulator, monkeypatch):
+    """A leitura que mostra o corte é da própria inserção: quando chega a ordem de parar, ela já está desfazendo."""
+    check = engine.airing._check_picture
+
+    async def after_a_cut(*scenes) -> None:
+        simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+        await check(*scenes)
+
+    monkeypatch.setattr(engine.airing, "_check_picture", after_a_cut)
+    add_news()
+    engine.insert_news_now()
+    await finished(engine)
+    assert_all_given_back(sim, "CAM LADO")
+    assert last_display().result == "interrompido"
+
+
+async def test_cena_do_sistema_que_alguem_escolhe_no_meio_da_insercao_fica(engine, sim, simulator, monkeypatch):
+    monkeypatch.setattr("app.automation.airing.LIST_CHECKS", 5)
+    add_news()
+    engine.insert_news_now()
+    await on_air(engine)
+    simulator.run(lambda: sim.cut(sim.scene("PATROCINIO AUTO").uuid))
+    await finished(engine)
+    assert_all_given_back(sim, "PATROCINIO AUTO")
 
 
 async def test_cena_da_insercao_apagada_com_uma_do_operador_ao_lado(engine, sim, simulator, operator_scene):
@@ -862,7 +960,9 @@ async def test_cena_do_sistema_incompleta_nao_segura_o_rodizio(engine, services,
         simulator.run(lambda: sim.r_RemoveScene({"sceneName": "PATROCINIO CARD"}))
     else:
         first, second = add_video("Mercado Exemplo", 0.8), add_card()
-        simulator.run(lambda: sim.r_RemoveInput({"inputName": "PATROCINIO AUTO (vídeo)"}))
+        scene = sim.scene("PATROCINIO AUTO")
+        item = next(i for i in scene.items if i.source == sim.input("PATROCINIO AUTO (vídeo)").uuid)
+        simulator.run(lambda: sim.r_RemoveSceneItem({"sceneUuid": scene.uuid, "sceneItemId": item.id}))
     await services.obs.refresh()
     engine.turn_on(SYSTEM_PRINCIPAL)
     clock.at(7)
@@ -871,7 +971,6 @@ async def test_cena_do_sistema_incompleta_nao_segura_o_rodizio(engine, services,
     assert displays() == [("patrocinador", first.name, "pulado"), ("patrocinador", second.name, "exibido")]
     assert "use 'Preparar cenas'" in engine.status()["eventos_recentes"][1]["texto"]
     assert engine.status()["patrocinadores_com_defeito"] == {}  # o material dele está bom
-    sim._removed.clear()  # o nome da fonte apagada já está livre
     await control.prepare_scenes(services)
     clock.at(17)
     await engine.tick()

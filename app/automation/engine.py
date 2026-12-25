@@ -264,7 +264,11 @@ class AutomationEngine:
         if self.busy and not self._abort_reason and self.airing.step != Step.SAINDO:
             self._abort_reason, self._abort_to = reason, camera
             # por último na fila: cancelada antes de começar, a tarefa não chegaria a anotar nada
-            asyncio.get_running_loop().call_soon(self._insertion.cancel)
+            asyncio.get_running_loop().call_soon(self._cancel, self._insertion)
+
+    def _cancel(self, insertion: asyncio.Task) -> None:
+        if self.airing.step != Step.SAINDO:  # ela pode ter percebido a mesma mudança e já estar voltando: aí termina sozinha
+            insertion.cancel()
 
     async def _abort_and_wait(self, reason: str, camera: Scene | None = None) -> None:
         if self.busy:

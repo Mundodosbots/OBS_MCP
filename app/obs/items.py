@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -106,21 +107,33 @@ def fit(x: float, y: float, width: float, height: float, *, fill: bool = False) 
     }
 
 
-async def scenes_inside(obs: ObsService, scene: Scene | None) -> set[str]:
-    """A cena e todas as que estão dentro dela, em qualquer profundidade e mesmo escondidas (uuid)."""
-    found: set[str] = set()
-    pending = [(scene.uuid, "GetSceneItemList")] if scene else []
+async def _contents(obs: ObsService, scenes: Iterable[Scene]) -> dict[str, list[Item]]:
+    """Os itens de cada cena, e os de cada grupo e cena dentro delas, em qualquer profundidade e mesmo escondidos (por uuid)."""
+    found: dict[str, list[Item]] = {}
+    pending = [(scene.uuid, "GetSceneItemList") for scene in scenes]
     while pending:
         uuid, request = pending.pop()
         if uuid in found:
             continue
-        found.add(uuid)
         reply = (await obs.batch((request, {"sceneUuid": uuid})))[0]
-        if reply.code == NOT_FOUND:  # apagada neste instante
-            continue
+        found[uuid] = [] if reply.code == NOT_FOUND else [_item(item) for item in reply.get()["sceneItems"]]  # apagada agora
         pending += [(item.uuid, "GetGroupSceneItemList" if item.is_group else "GetSceneItemList")
-                    for item in map(_item, reply.get()["sceneItems"]) if item.is_scene or item.is_group]
+                    for item in found[uuid] if item.is_scene or item.is_group]
     return found
+
+
+async def scenes_inside(obs: ObsService, scene: Scene | None) -> set[str]:
+    """A cena e todas as que estão dentro dela (uuid)."""
+    return set(await _contents(obs, [scene] if scene else []))
+
+
+async def delete_source(obs: ObsService, source: Source) -> None:
+    """Apaga a fonte do OBS. Só `RemoveInput` a deixa, com o nome ocupado, nas cenas que não estão aparecendo."""
+    places = [{"sceneUuid": uuid, "sceneItemId": item.id} for uuid, items in (await _contents(obs, obs.state.scenes)).items()
+              for item in items if item.uuid == source.uuid]
+    removed, *_ = await obs.batch(("RemoveInput", {"inputUuid": source.uuid}),
+                                  *(("RemoveSceneItem", place) for place in places))
+    removed.get()
 
 
 async def add_item(obs: ObsService, scene_uuid: str, source_uuid: str, transform: dict[str, Any], *,

@@ -4,7 +4,8 @@ Reproduz o que foi medido no OBS 32.2.2 (obs-websocket 5.7.4), inclusive as esqu
 o aviso de troca só chega no fim da transição e nunca chega se ela for interrompida; no modo estúdio um corte no meio
 de um esmaecer é ignorado na imagem, embora o OBS diga que trocou; a "substituição de transição" congela a imagem quando
 interrompida; escolher transição tem efeito atrasado; vídeo fora do ar não informa duração; cada coleção de cenas guarda o
-que estava no ar; apagada a cena do ar, entra a vizinha ou, no modo estúdio, a imagem dela fica sem nenhuma cena no ar.
+que estava no ar; apagada a cena do ar, entra a vizinha (e a lista ainda mostra a apagada por um instante) ou, no modo
+estúdio, a imagem dela fica sem nenhuma cena no ar; fonte apagada por pedido continua nas cenas que não estão aparecendo.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ KINDS = {  # tipo → (versão atual, capacidades)
 MEDIA = "OBS_MEDIA_STATE_"
 OPEN_S = 0.06  # tempo que um vídeo leva para começar
 ASYNC_S = 0.02  # atraso de quem o OBS manda para a fila da interface
+STALE_READS = 16  # leituras em que a lista ainda traz a cena apagada no ar: até 16 seguidas no OBS (15 a 47 ms)
 
 
 class SimError(Exception):
@@ -95,6 +97,7 @@ class SimInput:
     generation: int = 0  # cada (re)início do vídeo invalida os avisos do anterior
     opened: str = ""  # arquivo que o OBS está usando: só muda no quadro seguinte ao pedido
     leftover: bool = False  # guarda um quadro antigo, que pisca quando a fonte entrar no ar
+    removed: bool = False  # apagada por pedido: sai de cada cena só quando ela for desenhada
 
 
 @dataclass(frozen=True)
@@ -137,7 +140,8 @@ class SimulatedObs:
         self.collection = "Rádio"
         self._closed: dict[str, dict[str, Any]] = {}  # as outras coleções de cenas, como estavam quando foram fechadas
         self._once: dict[str, list[Callable[[], None]]] = {}
-        self._removed: dict[str, float] = {}
+        self._stale = 0  # quantas leituras ainda vão mostrar a cena apagada
+        self._unlist: Callable[[], None] = lambda: None  # tira a cena apagada da lista
         self._clients: dict[ServerConnection, int] = {}
         self._tasks: set[asyncio.Task] = set()
 
@@ -231,6 +235,7 @@ class SimulatedObs:
         if frame.scene != (self.frame.scene if self.frame else ""):
             self.picture_log.append(self.scenes[frame.scene].name)
         self.frame, self.previous = frame, leaving
+        self._prune()
         self._log_sound()
         after = set(self.frame_sources(frame)) | set(self.frame_sources(leaving))
         for source in after - before:
@@ -269,6 +274,7 @@ class SimulatedObs:
 
     def open_collection(self, name: str) -> None:
         """Alguém abre outra coleção de cenas (nova, se não existir). O OBS guarda a atual com a cena que está no ar."""
+        self._settle_list()
         self.emit("CurrentSceneCollectionChanging", sceneCollectionName=self.collection)
         if self.running is not None:  # a transição some sem aviso de fim
             self.running.cancel()
@@ -290,7 +296,7 @@ class SimulatedObs:
         self._show(self.frame, None)
         self.emit("SceneTransitionVideoEnded", **self._transition_event(name))
         self.later(ASYNC_S, lambda: self._set_preview(leaving_scene))  # só um pouco depois do aviso de fim
-        if not self._interrupted:
+        if not self._interrupted and self.program:
             self.emit("CurrentProgramSceneChanged", **self._scene_event(self.program))
         self._interrupted = False
         self.emit("SceneTransitionEnded", **self._transition_event(name))
@@ -298,6 +304,7 @@ class SimulatedObs:
     def _set_preview(self, scene: str) -> None:
         if self.studio and scene in self.scenes:
             self.preview = scene
+            self._prune()
             self.emit("CurrentPreviewSceneChanged", **self._scene_event(scene))
 
     def _transition_event(self, name: str | None = None) -> dict[str, Any]:
@@ -530,8 +537,13 @@ class SimulatedObs:
 
         scenes = [s for s in self.scenes.values() if not s.is_group]
         listed = [{"sceneIndex": n, "sceneName": s.name, "sceneUuid": s.uuid} for n, s in enumerate(reversed(scenes))]
-        return {**current("Program", self.program), **current("Preview", self.preview if self.studio else None),
-                "scenes": listed}
+        reply = {**current("Program", self.program), **current("Preview", self.preview if self.studio else None),
+                 "scenes": listed}
+        if self._stale:
+            self._stale -= 1
+            if not self._stale:
+                self._unlist()
+        return reply
 
     def r_CreateScene(self, d: dict) -> dict:
         if any(s.name == d["sceneName"] for s in (*self.scenes.values(), *self.inputs.values())):
@@ -539,26 +551,51 @@ class SimulatedObs:
         return {"sceneUuid": self.add_scene(d["sceneName"]).uuid}
 
     def r_RemoveScene(self, d: dict) -> None:
-        scene = self._scene(d)
         if len(self.scenes) == 1:
             raise SimError(603, "You cannot remove the last scene in the collection.")
+        self.remove_scene(self._scene(d))
+
+    def remove_scene(self, scene: SimScene, *, in_window: bool = False) -> None:
+        """A vizinha entra no lugar dela, e só depois a lista se acerta. Por pedido, o aviso de que a cena foi apagada é o
+        primeiro a sair; quando uma pessoa a apaga na janela do OBS (`in_window`), é o último."""
+        def removed() -> None:
+            self.emit("SceneRemoved", sceneName=scene.name, sceneUuid=scene.uuid, isGroup=False)
+
+        def unlist() -> None:
+            del self.scenes[scene.uuid]
+            for other in self.scenes.values():
+                other.items = [i for i in other.items if i.source != scene.uuid]
+            if self.program == scene.uuid:  # modo estúdio: a cópia dela continua na tela, sem cena nenhuma no ar
+                self.program = ""
+            self.emit("SceneListChanged", scenes=[])
+            if in_window:
+                removed()
+
+        self._settle_list()
+        if not in_window:
+            removed()
         listed = [uuid_ for uuid_, s in self.scenes.items() if not s.is_group]
         at = listed.index(scene.uuid)
         neighbour = (listed[at + 1:] or listed[at - 1:])[0]  # a lista do OBS passa para a de baixo
-        del self.scenes[scene.uuid]
-        for other in self.scenes.values():
-            other.items = [i for i in other.items if i.source != scene.uuid]
-        self.emit("SceneRemoved", sceneName=scene.name, sceneUuid=scene.uuid, isGroup=False)
         if self.preview == scene.uuid:
             self._set_preview(neighbour)
-        if self.program != scene.uuid:
-            return
-        if self.studio:  # a cópia dela continua na tela, e para o OBS nenhuma cena está no ar
-            self.program = ""
-        else:
+        replaced = self.program == scene.uuid and not self.studio
+        if replaced:
+            if self.running is not None:  # no meio do esmaecer de entrada: ele acaba ali mesmo
+                self.running.cancel()
+                self.running = None
+                self.emit("SceneTransitionEnded", **self._transition_event())
             self.program = neighbour
             self._show(self._new_frame(neighbour), None)
             self.emit("CurrentProgramSceneChanged", **self._scene_event(neighbour))
+        self._stale, self._unlist = STALE_READS, unlist
+        if not (replaced or in_window):
+            self._settle_list()
+
+    def _settle_list(self) -> None:
+        if self._stale:
+            self._stale = 0
+            self._unlist()
 
     def r_GetCurrentProgramScene(self, _d: dict) -> dict:
         if self.program not in self.scenes:
@@ -633,8 +670,7 @@ class SimulatedObs:
 
     def r_CreateInput(self, d: dict) -> dict:
         scene, name = self._scene(d), d["inputName"]
-        taken = any(s.name == name for s in (*self.scenes.values(), *self.inputs.values()))
-        if taken or time.monotonic() - self._removed.get(name, -10) < 0.5:
+        if any(s.name == name for s in (*self.scenes.values(), *self.inputs.values())):
             raise SimError(601, "A source already exists by that input name.")
         kind = next((k for k, (versioned, _caps) in KINDS.items() if d["inputKind"] in (k, versioned)), None)
         if kind is None:
@@ -644,10 +680,27 @@ class SimulatedObs:
 
     def r_RemoveInput(self, d: dict) -> None:
         source = self._input(d)
-        del self.inputs[source.uuid]
-        self._removed[source.name] = time.monotonic()  # o nome só fica livre um pouco depois
-        for scene in self.scenes.values():
-            scene.items = [i for i in scene.items if i.source != source.uuid]
+        source.removed = True
+        self.emit("InputRemoved", inputName=source.name, inputUuid=source.uuid)
+        self._prune()
+
+    def _prune(self) -> None:
+        """Tira as fontes apagadas das cenas que estão aparecendo, e esquece as que não sobraram em nenhuma. Nas outras elas
+        continuam, com o nome ocupado e respondendo aos pedidos."""
+        gone = {uuid_ for uuid_, source in self.inputs.items() if source.removed}
+        if not gone:
+            return
+        drawn = [f.scene for f in (self.frame, self.previous) if f] + ([self.preview] if self.studio else [])
+        while drawn:
+            if scene := self.scenes.get(drawn.pop()):
+                scene.items = [i for i in scene.items if i.source not in gone]
+                drawn += [i.source for i in scene.items if i.source in self.scenes]
+        self._forget(gone)
+
+    def _forget(self, sources: set[str]) -> None:
+        held = {item.source for scene in self.scenes.values() for item in scene.items}
+        for uuid_ in sources - held:
+            self.inputs.pop(uuid_, None)
 
     def r_GetInputSettings(self, d: dict) -> dict:
         source = self._input(d)
@@ -720,6 +773,7 @@ class SimulatedObs:
     def r_RemoveSceneItem(self, d: dict) -> None:
         scene, item = self._item(d)
         scene.items.remove(item)
+        self._forget({item.source} & set(self.inputs))  # a que não está em mais nenhuma cena deixa de existir
 
     def r_SetSceneItemEnabled(self, d: dict) -> None:
         self._item(d)[1].enabled = d["sceneItemEnabled"]

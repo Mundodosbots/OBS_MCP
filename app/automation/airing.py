@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from functools import partial
@@ -28,6 +29,7 @@ log = logging.getLogger(__name__)
 VIDEO_START_S = 2.0  # tolerância para o vídeo começar a tocar
 VIDEO_CHECK_S = 0.5
 VIDEO_END_MARGIN_S = 0.15  # a volta termina um pouco antes do último quadro
+LIST_CHECKS, LIST_CHECK_S = 50, 0.02  # para a cena apagada sair da lista do OBS: ele leva até 50 ms, e aqui tem 1 s
 
 
 class Step(StrEnum):
@@ -120,7 +122,8 @@ class Airing:
         except OperatorTookOver:  # passou inteira: quem cortou na hora da volta fica com a cena dele, e ela conta como exibida
             return asyncio.get_running_loop().time() - entry.at
         if leave.before != scene and self._chosen(leave.before):
-            await self.switcher.cut(leave.before, DRY_CUT)
+            with suppress(OperatorTookOver):  # se ele já escolheu outra, vale a última
+                await self.switcher.cut(leave.before, DRY_CUT, only_from=camera)
         return leave.at - entry.at
 
     def _chosen(self, scene: Scene | None) -> bool:
@@ -208,13 +211,24 @@ class Airing:
 
     async def _off_air(self, mark: Mark, camera: Scene | None) -> Scene | None:
         """Se a inserção está no ar, corta para a câmera (e diz qual foi)."""
-        state = await self.obs.fresh()
+        state = await self._sure(mark)
         # no modo estúdio, apagada a cena do ar, a imagem dela continua na tela sem cena nenhuma constar no ar
         if (state.program.uuid if state.program else mark.target) not in self._remains(state, mark):
             return None
         back = camera or self._way_back(state, mark)
         await self.switcher.cut(back, DRY_CUT, give_back_preview=True)
         return back
+
+    async def _sure(self, mark: Mark) -> ObsState:
+        """O estado, com a lista de cenas certa. Apagada no OBS a cena do ar, a vizinha entra no lugar antes de a apagada sair
+        da lista: com uma cena do sistema no ar e a da inserção ainda na lista, espera para saber se alguém a escolheu."""
+        for _ in range(LIST_CHECKS):
+            state = await self.obs.fresh()
+            replaced = state.program and state.program.uuid != mark.target and not self._chosen(state.program)
+            if not (replaced and state.scene_by_uuid(mark.target)):
+                break
+            await asyncio.sleep(LIST_CHECK_S)
+        return state
 
     async def _clear_preview(self, mark: Mark, *, swapping: bool) -> bool:
         """Quem corta no modo estúdio deixa no preview a cena que saiu do ar. Se for a da inserção, o próximo clique em
