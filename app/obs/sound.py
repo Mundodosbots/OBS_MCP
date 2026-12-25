@@ -10,17 +10,18 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from app.obs.items import OFF_SCREEN_X, add_item, enable_item, read_items, shown_sources
+from app.obs.items import OFF_SCREEN_X, add_item, read_items, shown_sources, switch_items
 from app.obs.service import ObsService
 from app.obs.state import Source
 
 SILENCE_DB = -60.0
 
 
-async def audible(obs: ObsService, scene_uuid: str, *, off_screen: bool = True) -> dict[str, Source]:
+async def audible(obs: ObsService, scene_uuid: str, *, off_screen: bool = True,
+                  changes: dict[int, bool] | None = None) -> dict[str, Source]:
     """Fontes ligadas na cena que têm som, por uuid. As silenciadas entram: o operador pode reabrir a qualquer hora."""
     found: dict[str, Source] = {}
-    for shown in await shown_sources(obs, scene_uuid, off_screen=off_screen):
+    for shown in await shown_sources(obs, scene_uuid, off_screen=off_screen, changes=changes):
         source = shown.source
         if not source.has_audio or source.uuid in found:
             continue
@@ -43,25 +44,30 @@ async def missing(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]
     return [s for s in absent if not (await obs.call("GetInputMute", inputUuid=s.uuid))["inputMuted"]]
 
 
-async def carry(obs: ObsService, from_uuid: str, to_uuid: str) -> list[Source]:
-    """Deixa a segunda cena com o mesmo som da primeira. Devolve as fontes que não estavam lá e foram postas."""
-    visible = await audible(obs, to_uuid, off_screen=False)  # já soam por estarem na própria cena
-    needed = [source for uuid, source in (await audible(obs, from_uuid)).items() if uuid not in visible]
-    return await place(obs, to_uuid, needed, alone=True)
+async def carry(obs: ObsService, needed: dict[str, Source], scene_uuid: str,
+                changes: dict[int, bool] | None = None) -> list[Source]:
+    """Deixa a cena com o som destas fontes, sem repetir as que já aparecem nela. Devolve as que não estavam lá e foram
+    postas. `changes` são itens da cena que mudam junto (a câmera da janelinha, que pode trazer som)."""
+    visible = await audible(obs, scene_uuid, off_screen=False, changes=changes)
+    return await place(obs, scene_uuid, [source for uuid, source in needed.items() if uuid not in visible],
+                       alone=True, changes=changes)
 
 
-async def place(obs: ObsService, scene_uuid: str, sources: list[Source], *, alone: bool = False) -> list[Source]:
+async def place(obs: ObsService, scene_uuid: str, sources: list[Source], *, alone: bool = False,
+                changes: dict[int, bool] | None = None) -> list[Source]:
     """Liga as fontes na cena, fora da tela, cada uma uma vez só. `alone`: as outras que estavam ali só pelo som são
-    desligadas. Devolve as que não estavam na cena."""
-    left = {source.uuid: source for source in sources}
+    desligadas. Devolve as que não estavam na cena. Tudo muda de uma vez só, junto com `changes`."""
+    left, changes = {source.uuid: source for source in sources}, dict(changes or {})
     for item in await read_items(obs, scene_uuid):
         if not item.off_screen:
             continue
         wanted = left.pop(item.uuid, None) is not None
         if item.enabled != wanted and (wanted or alone):
-            await enable_item(obs, scene_uuid, item.id, wanted)
+            changes[item.id] = wanted
     for source in left.values():
-        await add_item(obs, scene_uuid, source.uuid, {"positionX": OFF_SCREEN_X}, index=0, locked=True)
+        changes[await add_item(obs, scene_uuid, source.uuid, {"positionX": OFF_SCREEN_X}, index=0, locked=True,
+                               enabled=False)] = True
+    await switch_items(obs, scene_uuid, changes)
     return list(left.values())
 
 

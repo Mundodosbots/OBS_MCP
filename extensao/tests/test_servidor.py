@@ -77,12 +77,15 @@ def test_senha_da_camera_nao_aparece_nem_e_apagada(obs):
 
 def test_ver_imagem_devolve_imagem_do_que_esta_no_ar(obs):
     sent, replies = obs
-    replies["GetCurrentProgramScene"] = {"currentProgramSceneName": "CAM FRENTE"}
+    replies["GetSceneList"] = {"currentProgramSceneName": "CAM FRENTE"}
     replies["GetSourceScreenshot"] = {"imageData": "data:image/jpg;base64,/9j/4AAQ"}
     result = call("ver_imagem")
     content = result[0] if isinstance(result, tuple) else result
     assert content[0].type == "image" and content[0].mimeType == "image/jpeg"
     assert sent[1][1]["sourceName"] == "CAM FRENTE"
+    replies["GetSceneList"] = {"currentProgramSceneName": None}  # a cena do ar foi apagada no modo estúdio
+    with pytest.raises(Exception, match="nenhuma cena no ar"):
+        call("ver_imagem")
 
 
 class Obs:
@@ -98,12 +101,23 @@ class Obs:
         self.program, self.preview = "CAM 1", "CAM 1"
         self.studio = False
         self.previews: list[str] = []
+        self.sound_log: list[set[str]] = []  # o que soava no ar depois de cada coisa ligada ou desligada
         replies.update({name[2:]: getattr(self, name) for name in dir(self) if name.startswith("r_")})
 
     def scene(self, name, *sources):
         self.scenes[name] = []
         for source in sources:
             self.r_CreateSceneItem(name, source)
+
+    def heard(self, scene=None):
+        """O que soa na cena (sem dizer qual, na que está no ar), entrando nas de dentro. Repetido, soaria dobrado."""
+        names = []
+        for item in self.scenes[scene or self.program]:
+            if item["sceneItemEnabled"] and item["sourceName"] in self.scenes:
+                names += self.heard(item["sourceName"])
+            elif item["sceneItemEnabled"] and self.inputs[item["sourceName"]] == self.SOUND:
+                names.append(item["sourceName"])
+        return sorted(names)
 
     def shown(self, scene):
         """Nome -> se está fora da tela, do que está ligado na cena."""
@@ -129,6 +143,7 @@ class Obs:
 
     def r_SetSceneItemEnabled(self, sceneName, sceneItemId, sceneItemEnabled):
         self._item(sceneName, sceneItemId)["sceneItemEnabled"] = sceneItemEnabled
+        self.sound_log.append(set(self.heard()))
 
     def r_SetSceneItemTransform(self, sceneName, sceneItemId, sceneItemTransform):
         self._item(sceneName, sceneItemId)["sceneItemTransform"] = dict(sceneItemTransform)
@@ -144,13 +159,14 @@ class Obs:
         self.preview = sceneName
         self.previews.append(sceneName)
 
-    r_GetSceneList = lambda self: {"scenes": [{"sceneName": name} for name in self.scenes]}  # noqa: E731
+    r_GetSceneList = lambda self: {"currentProgramSceneName": self.program,  # noqa: E731
+                                   "scenes": [{"sceneName": name} for name in self.scenes]}
     r_GetInputList = lambda self: {"inputs": [{"inputName": n, "inputKindCaps": caps, "unversionedInputKind":  # noqa: E731
                                                "browser_source" if caps == self.PAGE else "outra"} for n, caps in self.inputs.items()]}
     r_GetInputSettings = lambda self, inputName: {"inputSettings": self.settings.get(inputName, {})}  # noqa: E731
+    r_SetInputSettings = lambda self, inputName, inputSettings, overlay: self.settings[inputName].update(inputSettings)  # noqa: E731
     r_GetSceneItemList = lambda self, sceneName: {"sceneItems": [dict(i) for i in self.scenes[sceneName]]}  # noqa: E731
     r_GetVideoSettings = lambda self: {"baseWidth": 1280, "baseHeight": 720}  # noqa: E731
-    r_GetCurrentProgramScene = lambda self: {"currentProgramSceneName": self.program}  # noqa: E731
     r_GetCurrentPreviewScene = lambda self: {"currentPreviewSceneName": self.preview}  # noqa: E731
     r_GetStudioModeEnabled = lambda self: {"studioModeEnabled": self.studio}  # noqa: E731
     r_GetSourceScreenshot = lambda self, sourceName, **_: {"imageData": "data:image/jpg;base64,/9j/4AAQ"}  # noqa: E731
@@ -206,6 +222,40 @@ def test_pagina_so_conta_como_som_quando_o_obs_controla_o_audio_dela(studio):
     studio.settings["GC"] = {"reroute_audio": True}
     use()
     assert studio.shown("N")["GC"] is True
+
+
+@pytest.mark.parametrize("before", ["CAM 1", "CAM 2"])
+@pytest.mark.parametrize("after", ["Webcam", "Webcam 2", "CAM 1", "CAM 2"])
+def test_trocar_a_camera_com_a_arte_no_ar_nao_cala_ninguem(studio, before, after):
+    """O microfone vem dentro da cena da câmera que está na janela: tirá-la dali não pode calá-lo."""
+    use(camera=before)
+    studio.program = "N"
+    sounding = studio.heard()
+    assert "Microfone" in sounding
+    studio.sound_log.clear()
+    use(camera=after)
+    assert set(studio.heard()) >= set(sounding) and len(studio.heard()) == len(set(studio.heard()))
+    assert all(now >= set(sounding) for now in studio.sound_log)
+
+
+def test_cena_do_operador_nunca_e_coberta(studio):
+    """'Põe a notícia na CAM 1': o fundo e a arte tapariam a câmera, ao vivo."""
+    before = [dict(item) for item in studio.scenes["CAM 1"]]
+    with pytest.raises(Exception, match="escolha outro nome"):
+        use(cena="CAM 1")
+    assert studio.scenes["CAM 1"] == before
+    studio.scene("N")  # vazia, ou que ficou pela metade: só tem coisas nossas
+    use()
+    assert "N (arte)" in studio.shown("N")
+    studio.scenes["Notícia"] = studio.scenes.pop("N")  # renomeada no OBS: continua sendo a mesma arte
+    use(cena="Notícia", campos={"titulo": "Outra"})
+    assert "Outra" in studio.settings["N (arte)"]["url"] and "Notícia (arte)" not in studio.inputs
+
+
+def test_camera_que_nao_existe_e_recusada_antes_de_criar_a_cena(studio):
+    with pytest.raises(Exception, match="CAM 9"):
+        use(camera="CAM 9")
+    assert "N" not in studio.scenes
 
 
 def test_com_a_arte_no_ar_o_som_dela_fica_como_esta(studio):

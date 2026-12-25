@@ -161,14 +161,22 @@ async def camera_source(obs: ObsService, camera: Scene) -> tuple[str, str]:
     return chosen.uuid, chosen.name
 
 
-async def set_window(obs: ObsService, scene: Scene, camera: Scene, box: tuple[float, float, float, float]) -> str:
-    """Mostra a câmera na janelinha da arte e esconde as outras. Se o operador ajustou o tamanho dela à mão, respeita."""
-    uuid, name = await camera_source(obs, camera)
+async def is_layout(obs: ObsService, scene: Scene) -> bool:
+    """A cena foi feita com um layout (ou ficou pela metade, só com coisas nossas)? Uma do operador nunca é coberta."""
+    items = await read_items(obs, scene.uuid)
+    return part_of(items, ART) is not None or not [item for item in items if part_of([item], GROUND) is None]
+
+
+async def window_changes(obs: ObsService, scene: Scene, camera: Scene,
+                         box: tuple[float, float, float, float]) -> dict[int, bool]:
+    """Itens a ligar e desligar na cena para a janelinha da arte mostrar esta câmera e nenhuma outra. Se o operador
+    ajustou o tamanho dela à mão, respeita."""
+    uuid, _name = await camera_source(obs, camera)
     roles = settings_store.roles()
     others = {(await camera_source(obs, other))[0] for other in resolver.cameras(obs.state, roles)} - {uuid}
     items = await read_items(obs, scene.uuid)
     art = part_of(items, ART)
-    current = None
+    current, changes = None, {}
     for item in items:
         if item.off_screen or item is art:
             continue
@@ -176,9 +184,10 @@ async def set_window(obs: ObsService, scene: Scene, camera: Scene, box: tuple[fl
         if item.uuid == uuid and current is None:
             current = item
         elif item.enabled and (item.uuid in others or at_window):
-            await enable_item(obs, scene.uuid, item.id, False)
+            changes[item.id] = False
     if current is None:
-        await add_item(obs, scene.uuid, uuid, fit(*box, fill=True), index=art.index + 1 if art else None)
+        changes[await add_item(obs, scene.uuid, uuid, fit(*box, fill=True), index=art.index + 1 if art else None,
+                               enabled=False)] = True
     elif not current.enabled:
-        await enable_item(obs, scene.uuid, current.id, True)
-    return name
+        changes[current.id] = True
+    return changes

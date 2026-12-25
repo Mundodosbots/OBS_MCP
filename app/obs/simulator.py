@@ -723,6 +723,7 @@ class SimulatedObs:
 
     def r_SetSceneItemEnabled(self, d: dict) -> None:
         self._item(d)[1].enabled = d["sceneItemEnabled"]
+        self._log_sound()
 
     def r_SetSceneItemLocked(self, d: dict) -> None:
         self._item(d)[1].locked = d["sceneItemLocked"]

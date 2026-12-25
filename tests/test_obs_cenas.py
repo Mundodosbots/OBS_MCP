@@ -25,6 +25,12 @@ def snapshot(sim, names):
     return {n: [(i.source, i.enabled, i.locked, dict(i.transform)) for i in sim.scene(n).items] for n in names}
 
 
+async def show_in_window(obs, scene, camera):
+    """O que uma inserção faz: a câmera na janelinha e o som dela na cena, de uma vez."""
+    changes = await scenes.window_changes(obs, scene, camera, BOX)
+    await sound.carry(obs, await sound.audible(obs, camera.uuid), scene.uuid, changes)
+
+
 async def prepared(obs, sim):
     done = await scenes.prepare(obs)
     await obs.refresh()
@@ -110,8 +116,8 @@ async def test_janelinha_usa_a_imagem_da_camera_e_nao_a_cena(obs, simulator):
     await prepared(obs, sim)
     news = obs.state.scene_by_name("NOTICIA AUTO")
     frente, lado = obs.state.scene_by_name("CAM FRENTE"), obs.state.scene_by_name("CAM LADO")
-    assert await scenes.set_window(obs, news, frente, BOX) == "Webcam da frente"
-    assert await scenes.set_window(obs, news, lado, BOX) == "Webcam do lado"
+    await show_in_window(obs, news, frente)
+    await show_in_window(obs, news, lado)
     shown = {sim.inputs[i.source].name: i.enabled for i in sim.scene("NOTICIA AUTO").items if i.source in sim.inputs}
     assert (shown["Webcam da frente"], shown["Webcam do lado"]) == (False, True)
     # por cima da arte e por baixo do GC
@@ -125,10 +131,10 @@ async def test_janelinha_ajustada_a_mao_e_respeitada(obs, simulator):
     choose_cameras("CAM FRENTE")
     await prepared(obs, sim)
     news, frente = obs.state.scene_by_name("NOTICIA AUTO"), obs.state.scene_by_name("CAM FRENTE")
-    await scenes.set_window(obs, news, frente, BOX)
+    await show_in_window(obs, news, frente)
     item = next(i for i in sim.scene("NOTICIA AUTO").items if i.source == sim.input("Webcam da frente").uuid)
     item.transform.update(positionX=1300.0, boundsWidth=600.0)
-    await scenes.set_window(obs, news, frente, BOX)
+    assert await scenes.window_changes(obs, news, frente, BOX) == {}
     assert (item.transform["positionX"], item.transform["boundsWidth"], item.enabled) == (1300.0, 600.0, True)
 
 
@@ -154,9 +160,10 @@ async def test_leva_o_som_uma_vez_so_e_fora_da_tela(obs, simulator):
     assert {s.name for s in await sound.missing(obs, source, target)} == {"Áudio da mesa", "Webcam da frente"}
     sim.input("Webcam da frente").muted = True
     assert [s.name for s in await sound.missing(obs, source, target)] == ["Áudio da mesa"]
-    assert {s.name for s in await sound.carry(obs, source, target)} == {"Áudio da mesa", "Webcam da frente"}
+    needed = await sound.audible(obs, source)
+    assert {s.name for s in await sound.carry(obs, needed, target)} == {"Áudio da mesa", "Webcam da frente"}
     assert await sound.missing(obs, source, target) == []
-    assert await sound.carry(obs, source, target) == []
+    assert await sound.carry(obs, needed, target) == []
     placed = [i for i in sim.scene("PATROCINIO CARD").items if i.source == sim.input("Webcam da frente").uuid]
     assert len(placed) == 1
     assert placed[0].transform["positionX"] == items.OFF_SCREEN_X
@@ -167,19 +174,18 @@ async def test_som_da_janelinha_nao_entra_dobrado(obs, simulator):
     choose_cameras("CAM FRENTE", "CAM LADO")
     await prepared(obs, sim)
     news = obs.state.scene_by_name("NOTICIA AUTO")
+    frente, lado = obs.state.scene_by_name("CAM FRENTE"), obs.state.scene_by_name("CAM LADO")
     webcam = sim.input("Webcam da frente").uuid
 
     def enabled():
         return [i.transform["positionX"] for i in sim.scene("NOTICIA AUTO").items if i.source == webcam and i.enabled]
 
-    await sound.carry(obs, sim.scene("CAM FRENTE").uuid, news.uuid)  # ainda sem janelinha: entra só pelo som
+    await sound.carry(obs, await sound.audible(obs, frente.uuid), news.uuid)  # ainda sem janelinha: entra só pelo som
     assert enabled() == [items.OFF_SCREEN_X]
-    await scenes.set_window(obs, news, obs.state.scene_by_name("CAM FRENTE"), BOX)
-    await sound.carry(obs, sim.scene("CAM FRENTE").uuid, news.uuid)
+    await show_in_window(obs, news, frente)
     assert enabled() == [BOX[0]]
     # outra câmera no ar: a webcam da frente não é mais necessária
-    await scenes.set_window(obs, news, obs.state.scene_by_name("CAM LADO"), BOX)
-    await sound.carry(obs, sim.scene("CAM LADO").uuid, news.uuid)
+    await show_in_window(obs, news, lado)
     assert enabled() == []
 
 

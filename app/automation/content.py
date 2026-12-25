@@ -45,9 +45,9 @@ async def news(obs: ObsService, camera: Scene, prepared: PreparedNews) -> Materi
     cfg, scene, layout = settings_store.automation(), _system_scene(obs, "noticia"), layouts.get("noticia")
     await scenes.set_art(obs, scene, layout.url(
         {"titulo": prepared.title, "imagem": prepared.image_path, "chamada": cfg.noticia_chamada}))
-    if box := layout.window_box(obs.state.canvas):
-        await scenes.set_window(obs, scene, camera, box)
-    await sound.carry(obs, camera.uuid, scene.uuid)
+    box = layout.window_box(obs.state.canvas)
+    window = await scenes.window_changes(obs, scene, camera, box) if box else {}
+    await sound.carry(obs, await sound.audible(obs, camera.uuid), scene.uuid, window)
     return Material(scene, cfg.noticia_duracao_s)
 
 
@@ -58,7 +58,7 @@ async def sponsor(obs: ObsService, camera: Scene, item: Sponsor) -> Material:
         material = await _card(obs, item)
     else:
         material = await _file(obs, item)
-    await sound.carry(obs, camera.uuid, material.scene.uuid)
+    await sound.carry(obs, await sound.audible(obs, camera.uuid), material.scene.uuid)
     return material
 
 

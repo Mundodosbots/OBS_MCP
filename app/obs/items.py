@@ -7,7 +7,7 @@ from typing import Any
 
 from app.obs.client import NOT_FOUND
 from app.obs.service import ObsService
-from app.obs.state import Source
+from app.obs.state import Scene, Source
 
 # Fonte colocada por nós só pelo som fica bem fora da tela. A posição é a própria marca: não depende de memória nossa.
 OFF_SCREEN_X = -30000.0
@@ -69,17 +69,20 @@ async def read_items(obs: ObsService, scene_uuid: str) -> list[Item]:
     return sorted(map(_item, data["sceneItems"]), key=lambda item: item.index)
 
 
-async def shown_sources(obs: ObsService, scene_uuid: str, *, off_screen: bool = True) -> list[Shown]:
-    """Todas as fontes ligadas na cena, entrando em cenas e grupos. `off_screen=False` ignora as que pusemos só pelo som."""
+async def shown_sources(obs: ObsService, scene_uuid: str, *, off_screen: bool = True,
+                        changes: dict[int, bool] | None = None) -> list[Shown]:
+    """Todas as fontes ligadas na cena, entrando em cenas e grupos. `off_screen=False` ignora as que pusemos só pelo som;
+    `changes` diz como ficaria com estes itens da cena ligados ou desligados."""
     found: list[Shown] = []
-    canvas = obs.state.canvas
+    canvas, changes = obs.state.canvas, changes or {}
 
     async def enter(uuid: str, request: str, area: float, inside: tuple[str, ...]) -> None:
         reply = (await obs.batch((request, {"sceneUuid": uuid})))[0]
         if reply.code == NOT_FOUND:  # apagada neste instante
             return
         for item in map(_item, reply.get()["sceneItems"]):
-            if not item.enabled or (item.off_screen and not off_screen):
+            enabled = changes.get(item.id, item.enabled) if uuid == scene_uuid else item.enabled
+            if not enabled or (item.off_screen and not off_screen):
                 continue
             size = area * item.visible_area(canvas)
             if item.is_scene or item.is_group:
@@ -103,8 +106,25 @@ def fit(x: float, y: float, width: float, height: float, *, fill: bool = False) 
     }
 
 
+async def scenes_inside(obs: ObsService, scene: Scene | None) -> set[str]:
+    """A cena e todas as que estão dentro dela, em qualquer profundidade e mesmo escondidas (uuid)."""
+    found: set[str] = set()
+    pending = [(scene.uuid, "GetSceneItemList")] if scene else []
+    while pending:
+        uuid, request = pending.pop()
+        if uuid in found:
+            continue
+        found.add(uuid)
+        reply = (await obs.batch((request, {"sceneUuid": uuid})))[0]
+        if reply.code == NOT_FOUND:  # apagada neste instante
+            continue
+        pending += [(item.uuid, "GetGroupSceneItemList" if item.is_group else "GetSceneItemList")
+                    for item in map(_item, reply.get()["sceneItems"]) if item.is_scene or item.is_group]
+    return found
+
+
 async def add_item(obs: ObsService, scene_uuid: str, source_uuid: str, transform: dict[str, Any], *,
-                   index: int | None = None, locked: bool = False) -> int:
+                   index: int | None = None, locked: bool = False, enabled: bool = True) -> int:
     """Põe a fonte na cena. Só liga depois de posicionar, para nada piscar no lugar errado."""
     item_id = (await obs.call("CreateSceneItem", sceneUuid=scene_uuid, sourceUuid=source_uuid,
                               sceneItemEnabled=False))["sceneItemId"]
@@ -114,11 +134,20 @@ async def add_item(obs: ObsService, scene_uuid: str, source_uuid: str, transform
         steps.append(("SetSceneItemIndex", {**where, "sceneItemIndex": index}))
     if locked:
         steps.append(("SetSceneItemLocked", {**where, "sceneItemLocked": True}))
-    steps.append(("SetSceneItemEnabled", {**where, "sceneItemEnabled": True}))
+    if enabled:
+        steps.append(("SetSceneItemEnabled", {**where, "sceneItemEnabled": True}))
     for reply in await obs.batch(*steps):
         reply.get()
     return item_id
 
 
 async def enable_item(obs: ObsService, scene_uuid: str, item_id: int, enabled: bool) -> None:
-    await obs.call("SetSceneItemEnabled", sceneUuid=scene_uuid, sceneItemId=item_id, sceneItemEnabled=enabled)
+    await switch_items(obs, scene_uuid, {item_id: enabled})
+
+
+async def switch_items(obs: ObsService, scene_uuid: str, changes: dict[int, bool]) -> None:
+    """Liga e desliga itens numa viagem só, ligando primeiro: a fonte que troca de lugar não fica muda no meio."""
+    steps = [("SetSceneItemEnabled", {"sceneUuid": scene_uuid, "sceneItemId": item_id, "sceneItemEnabled": enabled})
+             for item_id, enabled in sorted(changes.items(), key=lambda change: not change[1])]
+    for reply in await obs.batch(*steps) if steps else []:
+        reply.get()

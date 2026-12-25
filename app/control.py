@@ -24,7 +24,7 @@ from app.net import DownloadError
 from app.news.images import ImageError, download
 from app.obs import layouts, policy, resolver, scenes, sound
 from app.obs.client import ObsError
-from app.obs.items import enable_item, read_items, shown_sources
+from app.obs.items import enable_item, read_items, scenes_inside, shown_sources
 from app.obs.state import ObsState, Scene, Source
 from app.obs.switcher import DRY_CUT
 from app.redact import has_hidden, mask_data
@@ -185,16 +185,13 @@ async def put_gc(services: Services, ref: str = "") -> str:
     return f"GC colocado em: {', '.join(added)}." if added else "O GC já estava em todas. Nada foi mudado."
 
 
-def radio_camera(state: ObsState, target: Scene | None = None) -> Scene:
+def radio_camera(state: ObsState, target: Scene | None = None) -> Scene | None:
     """Cena que serve de referência do som da rádio: a câmera no ar, a câmera padrão ou, sem câmeras, a que estiver no ar.
     `target` é a cena que vai receber o som: não serve de referência para ela mesma."""
     roles = settings_store.roles()
     on_air = state.program if state.program in resolver.cameras(state, roles) else None
-    for scene in (on_air, resolver.default_camera(state, roles), state.program):
-        if scene is not None and scene != target:
-            return scene
-    raise ObsError("O OBS está sem cena no ar." if target is None else
-                   f"'{target.name}' é a única cena com o som da rádio: não há de onde copiar.")
+    options = (on_air, resolver.default_camera(state, roles), state.program)
+    return next((scene for scene in options if scene is not None and scene != target), None)
 
 
 async def carry_sound(services: Services, ref: str) -> str:
@@ -202,6 +199,8 @@ async def carry_sound(services: Services, ref: str) -> str:
     state = await services.obs.fresh()
     scene = resolver.find_scene(state, ref)
     camera = radio_camera(state, target=scene)
+    if camera is None:
+        raise ObsError(f"'{scene.name}' é a única cena com o som da rádio: não há de onde copiar.")
     absent = await sound.missing(services.obs, camera.uuid, scene.uuid)
     measured = settings_store.sound()
     if known := measured.faltam.pop(scene.name, None):  # o que a medição viu faltar, com outra cena no ar
@@ -217,24 +216,32 @@ async def carry_sound(services: Services, ref: str) -> str:
 
 
 async def use_layout(services: Services, name: str, fields: dict[str, str], *, scene_name: str, camera: str = "") -> str:
-    """Monta (ou atualiza) uma cena com um layout pronto. Não põe no ar."""
-    layout, state, roles = layouts.get(name), await services.obs.fresh(), settings_store.roles()
-    wanted = scene_name.strip()
+    """Monta (ou atualiza) uma cena com um layout pronto. Não põe no ar. Ela leva o som da rádio e o da câmera da janelinha;
+    se já estiver no ar, nada do que está soando nela para."""
+    obs, layout, state, wanted = services.obs, layouts.get(name), await services.obs.fresh(), scene_name.strip()
     if not wanted:
         raise ObsError("Diga o nome da cena.")
     scene = state.scene_by_name(wanted)
-    if scene is None:
-        scene = Scene((await services.obs.call("CreateScene", sceneName=wanted))["sceneUuid"], wanted)
-    elif resolver.role_of(state, roles, scene) or not scenes.part_of(await read_items(services.obs, scene.uuid), scenes.ART):
+    if scene and (resolver.role_of(state, settings_store.roles(), scene) or not await scenes.is_layout(obs, scene)):
         raise ObsError(f"A cena '{scene.name}' já existe e não foi feita com um layout: escolha outro nome.")
+    # o que puder estar errado no pedido aparece antes de mexer no OBS
+    chosen = resolver.find_scene(state, camera) if camera else None
+    if chosen and chosen == scene:
+        raise ObsError("A câmera da janelinha e a cena do layout não podem ser a mesma.")
     media_dir = services.settings.media_dir
-    values = {k: await image_file(media_dir, v) if k in layouts.IMAGE_FIELDS else v for k, v in fields.items()}
-    await scenes.ensure_parts(services.obs, scene, (scenes.GROUND, scenes.ART))
-    await scenes.set_art(services.obs, scene, layout.url(values))
-    shown = resolver.find_scene(state, camera) if camera else radio_camera(state)
-    if box := layout.window_box(state.canvas):
-        await scenes.set_window(services.obs, scene, shown, box)
-    await sound.carry(services.obs, shown.uuid, scene.uuid)
+    url = layout.url({k: await image_file(media_dir, v) if k in layouts.IMAGE_FIELDS else v for k, v in fields.items()})
+    if scene is None:
+        scene = Scene((await obs.call("CreateScene", sceneName=wanted))["sceneUuid"], wanted)
+    radio = radio_camera(state, target=scene)
+    heard = [cut for cut in (radio, chosen) if cut]
+    if scene.uuid in await scenes_inside(obs, state.program):
+        heard.append(scene)
+    needed = {uuid: source for cut in heard for uuid, source in (await sound.audible(obs, cut.uuid)).items()}
+    await scenes.ensure_parts(obs, scene, (scenes.GROUND, scenes.ART))
+    await scenes.set_art(obs, scene, url)
+    box, shown = layout.window_box(state.canvas), chosen or radio
+    window = await scenes.window_changes(obs, scene, shown, box) if box and shown else {}
+    await sound.carry(obs, needed, scene.uuid, window)
     await _show_now(services, scene)
     return f"A cena '{scene.name}' está pronta com o layout {layout.name}."
 
@@ -340,7 +347,7 @@ async def measure_sound(services: Services, seconds: float = 1.5) -> SoundMeasur
     guardado, e o painel mostra em "Primeiros passos"."""
     check = await sound.measure(services.obs, seconds)
     state = await services.obs.fresh()
-    reference, silent = radio_camera(state), {}
+    reference, silent = radio_camera(state), {}  # havendo câmera, há referência
     for camera in resolver.cameras(state, settings_store.roles()):
         if camera != reference and (absent := await sound.missing(services.obs, reference.uuid, camera.uuid)):
             silent[camera.name] = [source.name for source in absent]
@@ -358,7 +365,9 @@ def sound_text(measured: SoundMeasure) -> str:
 async def sponsor_scene_problem(services: Services, sponsor: Sponsor) -> str:
     """O que impede a cena escolhida para o patrocinador de ir ao ar agora ('' = nada)."""
     try:
-        await content.ready_scene(services.obs, radio_camera(await services.obs.fresh()), sponsor)
+        if (camera := radio_camera(await services.obs.fresh())) is None:
+            return "O OBS está sem cena no ar."
+        await content.ready_scene(services.obs, camera, sponsor)
     except (content.MaterialError, ObsError) as exc:
         return str(exc)
     return ""
