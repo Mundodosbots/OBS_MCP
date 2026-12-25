@@ -6,6 +6,7 @@ import asyncio
 import re
 import shutil
 import unicodedata
+from collections.abc import Collection
 from datetime import date, timedelta
 from pathlib import Path
 from typing import BinaryIO
@@ -95,11 +96,11 @@ def eligible_sponsors(day: date | None = None) -> list[Sponsor]:
         return list(rows)
 
 
-def next_in_rotation(day: date | None = None) -> Sponsor | None:
-    """Rodízio: o patrocinador elegível exibido há mais tempo (nunca exibido vem primeiro). Uma exibição "no futuro" é
-    de quando o relógio do PC estava adiantado: não conta."""
+def next_in_rotation(day: date | None = None, *, skip: Collection[int] = ()) -> Sponsor | None:
+    """Rodízio: o patrocinador elegível exibido há mais tempo (nunca exibido vem primeiro), menos os de `skip` (ids). Uma
+    exibição "no futuro" é de quando o relógio do PC estava adiantado: não conta."""
     now = now_utc()
-    return min(eligible_sponsors(day), default=None, key=lambda s: (
+    return min((s for s in eligible_sponsors(day) if s.id not in skip), default=None, key=lambda s: (
         s.last_shown_at.timestamp() if s.last_shown_at and s.last_shown_at <= now else 0.0, s.id))
 
 

@@ -12,7 +12,6 @@ from app.db.models import Sponsor
 from app.db.session import db_session
 from app.news.collector import PreparedNews
 from app.obs import layouts, media, resolver, scenes, sound
-from app.obs.client import ObsError
 from app.obs.items import enable_item
 from app.obs.service import ObsService
 from app.obs.state import Scene, Source
@@ -37,7 +36,7 @@ class Material:
 def _system_scene(obs: ObsService, role: str) -> Scene:
     scene = resolver.system_scene(obs.state, settings_store.roles(), role)
     if scene is None:
-        raise ObsError(f"A cena '{getattr(settings_store.roles(), role).nome}' não está no OBS: use 'Preparar cenas'.")
+        raise scenes.NotPrepared(f"a cena '{getattr(settings_store.roles(), role).nome}' não está no OBS: use 'Preparar cenas'")
     return scene
 
 

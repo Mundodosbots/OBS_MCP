@@ -18,6 +18,10 @@ GROUND_COLOR = 0xFF2D0E1C  # roxo do fundo das artes (#1c0e2d), na ordem do OBS:
 _NOT_A_CAMERA = {"color_source", "image_source", "slideshow", "text_gdiplus", "text_ft2_source", "browser_source"}
 
 
+class NotPrepared(ObsError):
+    """Falta no OBS uma cena ou fonte do sistema. 'Preparar cenas' resolve."""
+
+
 @dataclass(frozen=True)
 class Part:
     """Fonte que o sistema cria dentro de uma cena dele. O final do nome diz o que ela é, mesmo se a cena for renomeada."""
@@ -59,7 +63,7 @@ def part_of(items: list[Item], part: Part) -> Item | None:
 async def require_part(obs: ObsService, scene: Scene, part: Part) -> Item:
     item = part_of(await read_items(obs, scene.uuid), part)
     if item is None:
-        raise ObsError(f"A cena '{scene.name}' está sem a fonte '{part.suffix}': use 'Preparar cenas'.")
+        raise NotPrepared(f"a cena '{scene.name}' está sem a fonte '{part.suffix}': use 'Preparar cenas'")
     return item
 
 

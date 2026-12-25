@@ -12,8 +12,9 @@ from typing import Any
 MASK = "***"
 CONFIRM_TTL_S = 120
 _SECRET_KEYS = {"key", "stream_key", "streamkey", "password", "passphrase", "bearer_token", "token", "secret"}
-_URL_LOGIN = re.compile(r"(\w+://)[^/\s@]+@")
-_URL_SECRET = re.compile(r"([?&](?:key|token|pass|password|passphrase|pwd|secret|streamid)=)[^&\s]+", re.IGNORECASE)
+# Senha de câmera pode ter @ e até barra: com "usuario:" na frente, vale o último @ do endereço.
+_URL_LOGIN = re.compile(r"(\w+://)(?:[^/\s@]*:\S*|[^/\s?#]+)@")
+_URL_SECRET = re.compile(r"(?<![a-z])((?:key|token|pass|password|passphrase|pwd|secret|streamid)=)[^&\s]+", re.IGNORECASE)
 
 
 def mask(value: Any) -> Any:

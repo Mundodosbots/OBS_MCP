@@ -10,6 +10,7 @@ import pytest
 from app.obs import policy
 from app.obs.client import ObsError
 from app.obs.simulator import SimulatedObs
+from app.redact import has_hidden, mask_credentials
 from tests.conftest import fixture_bytes
 
 OFFICIAL = set(fixture_bytes("pedidos_obs_websocket_5.7.4.txt").decode().split())  # GetVersion do OBS 32.2.2
@@ -37,6 +38,19 @@ def test_listas_da_politica_so_tem_pedidos_que_existem():
 def test_proibidos(request_name):
     with pytest.raises(ObsError, match="não é permitido"):
         policy.check_allowed(request_name)
+
+
+@pytest.mark.parametrize("password", ["segredo", "radio@99", "p@ssw0rd", "ab/cd", "ab/cd@ef", "ab?cd#ef"])
+@pytest.mark.parametrize("scheme", ["rtsp", "http", "https", "srt"])
+def test_senha_de_camera_ip_some_do_endereco(scheme, password):
+    shown = mask_credentials(f"Câmera {scheme}://admin:{password}@192.0.2.9:554/ch1 ligada")
+    assert shown.startswith("Câmera ") and "192.0.2.9:554" in shown and shown.endswith(" ligada") and has_hidden(shown)
+    assert not any(piece in shown for piece in re.split("[@/?#]", password) if len(piece) > 1)
+
+
+def test_endereco_sem_senha_fica_inteiro():
+    for address in ("https://rede.exemplo.test/@radio", "http://192.0.2.9:8080/video", "contato: a@exemplo.test"):
+        assert mask_credentials(address) == address
 
 
 def test_so_o_gc_usa_pedido_de_plugin():

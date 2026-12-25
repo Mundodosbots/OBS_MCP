@@ -13,7 +13,8 @@ HIDDEN = "(oculto)"
 
 # Endereços de streaming: a credencial pode estar antes do host, no caminho (chave RTMP) ou nos parâmetros (SRT).
 _STREAM_URL = re.compile(r"\b(rtsps?|rtmp[a-z]*|srt|rtp|udp|rist|mms)://(\S+)", re.IGNORECASE)
-_HTTP_USERINFO = re.compile(r"\b(https?)://[^\s/?#]*@", re.IGNORECASE)
+# Senha de câmera pode ter @ e até barra: com "usuario:" na frente, vale o último @ do endereço.
+_HTTP_USERINFO = re.compile(r"\b(https?)://(?:[^\s/@]*:\S*|[^\s/?#]*)@", re.IGNORECASE)
 _SECRET_PARAM = re.compile(
     r"\b((?:senha|password|passwd|pass|pwd|passphrase|token|secret|streamkey|streamid|apikey|api_key)=)[^&;\s]+",
     re.IGNORECASE,

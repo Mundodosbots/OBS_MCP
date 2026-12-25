@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -33,6 +33,7 @@ from app.news.collector import PreparedNews
 from app.obs import resolver
 from app.obs.client import ObsError, ObsOffline
 from app.obs.manual_detector import ManualChange
+from app.obs.scenes import NotPrepared
 from app.obs.service import ObsService
 from app.obs.state import ObsState, Scene
 from app.obs.switcher import DRY_CUT, OperatorTookOver
@@ -540,12 +541,14 @@ class AutomationEngine:
         return seconds
 
     async def _air_sponsor(self, item: Insertion) -> float:
-        """Exibe o escolhido ou o próximo do rodízio. Material com defeito não segura a fila: passa para o seguinte."""
+        """Exibe o escolhido ou o próximo do rodízio. Quem não pode entrar não segura a fila: passa para o seguinte."""
         chosen = item.sponsor is not None
+        waiting: dict[int, tuple[Sponsor, str]] = {}  # os que dependem de uma cena do sistema que falta no OBS
         while True:
-            sponsor = item.sponsor if chosen else sponsors.next_in_rotation()
+            sponsor = item.sponsor if chosen else sponsors.next_in_rotation(skip=waiting)
             if sponsor is None:
-                raise PreconditionFailed(self._no_sponsor())
+                item.title, item.sponsor = "", None
+                raise PreconditionFailed(next((reason for _s, reason in waiting.values()), "") or self._no_sponsor())
             item.title, item.sponsor = sponsor.name, sponsor
             camera = self._camera_on_air()
             try:
@@ -557,7 +560,15 @@ class AutomationEngine:
                 self._record(item, "falhou", str(exc))
                 self._event(f"Patrocinador '{sponsor.name}' ficou de lado por 1 h: {exc}", "alerta")
                 continue
+            except NotPrepared as exc:
+                if chosen:
+                    raise
+                waiting[sponsor.id] = sponsor, str(exc)
+                continue
             sponsors.mark_shown(sponsor.id)
+            for other, reason in waiting.values():
+                self._record(replace(item, title=other.name, sponsor=other), "pulado", reason)
+                self._event(f"Patrocinador '{other.name}' não entrou na vez dele: {reason}", "alerta")
             return seconds
 
     # ------------------------------------------------------------- conserto

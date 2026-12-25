@@ -27,8 +27,6 @@ HIGH_IMPACT = {
     "ToggleRecord": "LIGAR ou DESLIGAR a gravação",
     "TriggerHotkeyByName": "disparar um atalho do OBS",
     "TriggerHotkeyByKeySequence": "disparar um atalho de teclado do OBS",
-    "RemoveScene": "APAGAR uma cena",
-    "RemoveInput": "APAGAR uma fonte de todas as cenas",
     "RemoveSceneItem": "tirar uma fonte de uma cena",
     "RemoveSourceFilter": "apagar um filtro",
     "RemoveProfile": "APAGAR um perfil",
@@ -40,10 +38,16 @@ HIGH_IMPACT = {
 }
 
 
+# Pedido → ferramenta que faz a mesma coisa com mais cuidado (as de apagar recusam o que está no ar)
+INSTEAD = {"GetSourceScreenshot": "capturar_imagem", "RemoveScene": "remover_cena", "RemoveInput": "remover_fonte"}
+
+
 def check_allowed(request: str) -> None:
     if request in FORBIDDEN:
         raise ObsError(f"{request} não é permitido por aqui: mexe na chave da transmissão ou grava arquivo no PC. "
                        "Faça direto no OBS.")
+    if request in INSTEAD:
+        raise ObsError(f"Para isso use {INSTEAD[request]}.")
 
 
 def is_read_only(request: str) -> bool:

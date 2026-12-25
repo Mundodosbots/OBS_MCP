@@ -12,6 +12,11 @@ from obs_controller import safety
     [
         ({"server": "rtmp://a/live", "key": "abc"}, {"server": "rtmp://a/live", "key": "***"}),
         ({"input": "rtsp://admin:senha@10.0.0.5/ch1"}, {"input": "rtsp://***@10.0.0.5/ch1"}),
+        ({"input": "rtsp://admin:p@ssw0rd@10.0.0.5:554/ch1"}, {"input": "rtsp://***@10.0.0.5:554/ch1"}),
+        ({"input": "http://admin:a/b?c#d@10.0.0.5/ch1"}, {"input": "http://***@10.0.0.5/ch1"}),
+        ({"input": "rtsp://senha@10.0.0.5/ch1"}, {"input": "rtsp://***@10.0.0.5/ch1"}),
+        ({"input": "rtsp://10.0.0.5/user=admin_password=abc_channel=1"}, {"input": "rtsp://10.0.0.5/user=admin_password=***"}),
+        ({"url": "https://rede.exemplo.test/@radio?monkey=1"}, {"url": "https://rede.exemplo.test/@radio?monkey=1"}),
         ({"url": "srt://a:9000?mode=caller&passphrase=abc&latency=20"}, {"url": "srt://a:9000?mode=caller&passphrase=***&latency=20"}),
         ({"lista": [{"password": "x"}]}, {"lista": [{"password": "***"}]}),
         ({"key": "", "text": "e-mail: a@b.com", "key_color": 5}, {"key": "", "text": "e-mail: a@b.com", "key_color": 5}),
@@ -22,7 +27,7 @@ def test_mascara_segredos(value, expected):
 
 
 def test_reconhece_a_propria_mascara():
-    for secret in ({"key": "abc"}, {"input": "rtsp://u:s@h/1"}, {"url": "srt://a?passphrase=abc"}):
+    for secret in ({"key": "abc"}, {"input": "rtsp://u:s@h/1"}, {"input": "rtsp://u:s@s@h/1"}, {"url": "srt://a?passphrase=abc"}):
         assert not safety.has_mask(secret)
         assert safety.has_mask(safety.mask(secret))
     assert not safety.has_mask({"text": "promoção *** imperdível"})

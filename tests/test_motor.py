@@ -12,7 +12,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from app import settings_store
+from app import control, settings_store
 from app.auth.permissions import SYSTEM_PRINCIPAL
 from app.automation import content
 from app.automation.engine import Mode, PreconditionFailed
@@ -847,6 +847,51 @@ def clock(engine):
     engine.airing.sleep.release()
     configure(intervalo_minimo_entre_insercoes_s=0)
     return engine.now
+
+
+@pytest.mark.parametrize("gone", ["cena do card", "fonte do vídeo"])
+async def test_cena_do_sistema_incompleta_nao_segura_o_rodizio(engine, services, sim, simulator, clock, add_video, gone):
+    """O primeiro da fila usa uma cena ou fonte do sistema que alguém apagou no OBS: o seguinte entra no mesmo horário, e
+    ele volta na vez dele assim que 'Preparar cenas' conserta."""
+    def add_card() -> Sponsor:
+        return sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "card", "phrase": "Pão quente"})
+
+    configure(patrocinador_ativo=True)
+    if gone == "cena do card":
+        first, second = add_card(), add_video("Mercado Exemplo", 0.8)
+        simulator.run(lambda: sim.r_RemoveScene({"sceneName": "PATROCINIO CARD"}))
+    else:
+        first, second = add_video("Mercado Exemplo", 0.8), add_card()
+        simulator.run(lambda: sim.r_RemoveInput({"inputName": "PATROCINIO AUTO (vídeo)"}))
+    await services.obs.refresh()
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    clock.at(7)
+    await engine.tick()
+    await finished(engine)
+    assert displays() == [("patrocinador", first.name, "pulado"), ("patrocinador", second.name, "exibido")]
+    assert "use 'Preparar cenas'" in engine.status()["eventos_recentes"][1]["texto"]
+    assert engine.status()["patrocinadores_com_defeito"] == {}  # o material dele está bom
+    sim._removed.clear()  # o nome da fonte apagada já está livre
+    await control.prepare_scenes(services)
+    clock.at(17)
+    await engine.tick()
+    await finished(engine)
+    assert displays()[-1] == ("patrocinador", first.name, "exibido")
+
+
+async def test_rodizio_todo_sem_a_cena_diz_o_que_fazer(engine, services, sim, simulator, clock):
+    configure(patrocinador_ativo=True)
+    for name in ("Padaria Exemplo", "Ótica Exemplo"):
+        sponsors.create_sponsor({"name": name, "material_type": "card"})
+    simulator.run(lambda: sim.r_RemoveScene({"sceneName": "PATROCINIO CARD"}))
+    await services.obs.refresh()
+    engine.turn_on(SYSTEM_PRINCIPAL)
+    for minutes in (7, 7.5, 8, 9):
+        clock.at(minutes)
+        await engine.tick()
+        await finished(engine)
+    assert displays() == [("patrocinador", "", "pulado")]
+    assert "use 'Preparar cenas'" in last_display().reason
 
 
 async def test_noticia_e_patrocinador_no_horario(engine, sim, clock, add_video):

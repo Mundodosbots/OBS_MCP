@@ -432,8 +432,7 @@ async def removable_scene(services: Services, ref: str) -> Scene:
     scene = resolver.find_scene(state, ref)
     if resolver.role_of(state, settings_store.roles(), scene):
         raise ObsError(f"A cena '{scene.name}' é usada pelo sistema e não pode ser apagada por aqui.")
-    inside = await read_items(services.obs, state.program.uuid) if state.program else []
-    if scene == state.program or any(item.uuid == scene.uuid for item in inside):
+    if scene.uuid in await scenes_inside(services.obs, state.program):
         raise ObsError(f"A cena '{scene.name}' está no ar: troque de cena antes de apagar.")
     return scene
 
@@ -487,8 +486,6 @@ async def with_names(services: Services, data: dict[str, Any]) -> dict[str, Any]
 async def raw_request(services: Services, name: str, data: dict[str, Any]) -> dict[str, Any]:
     """Qualquer pedido do obs-websocket, menos os que mostram a chave da transmissão ou gravam arquivo no PC."""
     policy.check_allowed(name)
-    if name == "GetSourceScreenshot":
-        raise ObsError("Para ver uma imagem use capturar_imagem.")
     if has_hidden(data):
         raise ObsError("Há um '(oculto)' nos dados. Mande só os campos que mudam: o que está oculto fica como está.")
     return mask_data((await services.obs.batch((name, data)))[0].get())

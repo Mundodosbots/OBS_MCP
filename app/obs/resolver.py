@@ -131,7 +131,8 @@ def role_problems(state: ObsState, roles: RolesConfig) -> dict[str, str]:
     elif not cameras(state, roles):
         problems["cameras"] = "nenhuma das câmeras escolhidas existe nesta coleção de cenas do OBS"
     if roles.camera_padrao.nome and scene_of(state, roles.camera_padrao) is None:
-        problems["camera_padrao"] = f"a cena '{roles.camera_padrao.nome}' não existe no OBS"
+        problems["camera_padrao"] = (f"a cena '{roles.camera_padrao.nome}' não existe no OBS: enquanto isso, vale a primeira "
+                                     "câmera da lista")
     for role in SYSTEM_ROLES:
         if system_scene(state, roles, role) is None:
             problems[role] = f"a cena '{getattr(roles, role).nome}' ainda não está no OBS: use 'Preparar cenas'"

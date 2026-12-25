@@ -338,6 +338,15 @@ def test_nao_remove_o_que_esta_no_ar_nem_o_que_e_do_sistema(agent):
     assert "no ar" in agent.fails("remover_fonte", fonte="Slide")
     for scene in ("CAM FRENTE", "NOTICIA AUTO"):
         assert "usada pelo sistema" in agent.fails("remover_cena", cena=scene)
+    # dentro de uma que está dentro da que está no ar, e mesmo escondida: alguém pode mostrar a qualquer hora
+    middle, inner = agent.sim.add_scene("QUADRO"), agent.sim.add_scene("VINHETA")
+    agent.sim.add_item(agent.sim.scene("ABERTURA"), middle.uuid)
+    agent.sim.add_item(middle, inner.uuid, False)
+    for scene in ("QUADRO", "VINHETA"):
+        assert "no ar" in agent.fails("remover_cena", cena=scene)
+    for request, tool in (("RemoveScene", "remover_cena"), ("RemoveInput", "remover_fonte")):
+        assert f"use {tool}" in agent.fails("funcao_obs", pedido=request, dados={"sceneName": "VINHETA"})
+    assert {"ABERTURA", "QUADRO", "VINHETA"} <= {scene.name for scene in agent.sim.scenes.values()}
 
 
 def test_patrocinador_com_cena_muda_recebe_o_aviso(agent):
