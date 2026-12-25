@@ -84,7 +84,9 @@ class Airing:
     def _remember(self, mark: Mark, setup: OperatorSetup | None) -> None:
         mark.setup = setup.to_json() if setup else None
         if setup and setup.preview not in ("", mark.target):
-            mark.preview = setup.preview
+            # uma cena do sistema só é do operador se já estava ali antes: no meio, é o OBS que a põe se apagam a da inserção
+            if not mark.preview or self._chosen(self.obs.state.scene_by_uuid(setup.preview)):
+                mark.preview = setup.preview
         self._save()
 
     def adopt(self, scene: Scene) -> None:
@@ -191,7 +193,8 @@ class Airing:
             found = await self._clear_preview(mark, swapping=swapping)
             if again := await self._off_air(mark, camera):
                 back, found = again, True
-            swapping = False
+            state, swapping = self.obs.state, False
+            found = found or bool(state.preview and state.preview.uuid in self._remains(state, mark))
         if mark.here(self.obs.state):
             self.marks.remove(mark)
             self._save()
@@ -220,11 +223,13 @@ class Airing:
         return back
 
     async def _sure(self, mark: Mark) -> ObsState:
-        """O estado, com a lista de cenas certa. Apagada no OBS a cena do ar, a vizinha entra no lugar antes de a apagada sair
-        da lista: com uma cena do sistema no ar e a da inserção ainda na lista, espera para saber se alguém a escolheu."""
+        """O estado, com a lista de cenas certa. Apagada no OBS a cena da inserção, a vizinha entra no lugar dela, no ar ou no
+        preview, antes de a apagada sair da lista: com uma cena do sistema que não estava ali e a da inserção ainda na lista,
+        espera para saber se alguém a escolheu."""
         for _ in range(LIST_CHECKS):
             state = await self.obs.fresh()
-            replaced = state.program and state.program.uuid != mark.target and not self._chosen(state.program)
+            preview = state.preview if state.preview and state.preview.uuid != mark.preview else None
+            replaced = any(scene and scene.uuid != mark.target and not self._chosen(scene) for scene in (state.program, preview))
             if not (replaced and state.scene_by_uuid(mark.target)):
                 break
             await asyncio.sleep(LIST_CHECK_S)

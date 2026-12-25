@@ -868,6 +868,49 @@ async def test_cena_da_insercao_apagada_no_meio_do_esmaecer(engine, sim, inserti
     assert last_display().result == ("exibido" if moment == "volta" else "interrompido")
 
 
+async def test_vizinha_da_cena_apagada_nao_fica_no_preview(engine, sim, insertion, monkeypatch):
+    """A lista do OBS leva um tempo para se acertar, e até lá o GC no preview parece escolha do operador."""
+    monkeypatch.setattr("app.obs.simulator.LIST_DELAY_S", 0.8)
+    insert, remove = insertion("NOTICIA AUTO", "GC", studio=True, in_window=True)
+    engine.airing.sleep.release()
+    sim.once("SceneTransitionStarted", lambda: sim.once("SceneTransitionStarted", remove))
+    insert()
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert monitors(sim) == ("CAM FRENTE", "CAM LADO")
+
+
+async def test_cena_apagada_no_fim_da_volta_nao_deixa_a_vizinha_no_preview(engine, sim, simulator, insertion, monkeypatch):
+    insert, remove = insertion("NOTICIA AUTO", "GC", studio=True, in_window=True)
+    clear, todo = engine.airing._clear_preview, [remove]
+
+    async def then_removed(*args, **kwargs) -> bool:
+        found = await clear(*args, **kwargs)
+        if todo:
+            simulator.run(todo.pop())
+        return found
+
+    monkeypatch.setattr(engine.airing, "_clear_preview", then_removed)
+    engine.airing.sleep.release()
+    insert()
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert monitors(sim) == ("CAM FRENTE", "CAM LADO")
+
+
+async def test_cena_do_sistema_que_ja_estava_no_preview_volta_sem_espera(engine, sim, simulator, monkeypatch):
+    """Quem deixou o GC no preview (para mexer nele, por exemplo) o encontra lá, e a volta não espera por nada."""
+    monkeypatch.setattr("app.automation.airing.LIST_CHECK_S", 60)
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    sim.preview = sim.scene("GC").uuid
+    add_news()
+    engine.airing.sleep.release()
+    engine.insert_news_now()
+    await finished(engine)
+    assert_all_given_back(sim)
+    assert monitors(sim) == ("CAM FRENTE", "GC")
+
+
 async def test_insercao_que_percebe_o_corte_sozinha_desfaz_tudo_na_hora(engine, sim, simulator, monkeypatch):
     """A leitura que mostra o corte é da própria inserção: quando chega a ordem de parar, ela já está desfazendo."""
     check = engine.airing._check_picture

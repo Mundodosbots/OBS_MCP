@@ -37,7 +37,7 @@ KINDS = {  # tipo → (versão atual, capacidades)
 MEDIA = "OBS_MEDIA_STATE_"
 OPEN_S = 0.06  # tempo que um vídeo leva para começar
 ASYNC_S = 0.02  # atraso de quem o OBS manda para a fila da interface
-STALE_READS = 16  # leituras em que a lista ainda traz a cena apagada no ar: até 16 seguidas no OBS (15 a 47 ms)
+LIST_DELAY_S = 0.05  # tempo em que a lista de cenas ainda traz a que foi apagada: de 15 a 47 ms no OBS
 
 
 class SimError(Exception):
@@ -140,8 +140,7 @@ class SimulatedObs:
         self.collection = "Rádio"
         self._closed: dict[str, dict[str, Any]] = {}  # as outras coleções de cenas, como estavam quando foram fechadas
         self._once: dict[str, list[Callable[[], None]]] = {}
-        self._stale = 0  # quantas leituras ainda vão mostrar a cena apagada
-        self._unlist: Callable[[], None] = lambda: None  # tira a cena apagada da lista
+        self._unlist: Callable[[], None] | None = None  # tira da lista a cena apagada
         self._clients: dict[ServerConnection, int] = {}
         self._tasks: set[asyncio.Task] = set()
 
@@ -537,13 +536,8 @@ class SimulatedObs:
 
         scenes = [s for s in self.scenes.values() if not s.is_group]
         listed = [{"sceneIndex": n, "sceneName": s.name, "sceneUuid": s.uuid} for n, s in enumerate(reversed(scenes))]
-        reply = {**current("Program", self.program), **current("Preview", self.preview if self.studio else None),
-                 "scenes": listed}
-        if self._stale:
-            self._stale -= 1
-            if not self._stale:
-                self._unlist()
-        return reply
+        return {**current("Program", self.program), **current("Preview", self.preview if self.studio else None),
+                "scenes": listed}
 
     def r_CreateScene(self, d: dict) -> dict:
         if any(s.name == d["sceneName"] for s in (*self.scenes.values(), *self.inputs.values())):
@@ -588,14 +582,16 @@ class SimulatedObs:
             self.program = neighbour
             self._show(self._new_frame(neighbour), None)
             self.emit("CurrentProgramSceneChanged", **self._scene_event(neighbour))
-        self._stale, self._unlist = STALE_READS, unlist
-        if not (replaced or in_window):
+        self._unlist = unlist
+        if replaced or in_window:
+            self.later(LIST_DELAY_S, self._settle_list)
+        else:
             self._settle_list()
 
     def _settle_list(self) -> None:
-        if self._stale:
-            self._stale = 0
-            self._unlist()
+        if self._unlist is not None:
+            unlist, self._unlist = self._unlist, None
+            unlist()
 
     def r_GetCurrentProgramScene(self, _d: dict) -> dict:
         if self.program not in self.scenes:

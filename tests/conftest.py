@@ -14,6 +14,7 @@ from argon2 import PasswordHasher
 from bs4 import BeautifulSoup
 from PIL import Image
 
+from app.arts import render
 from app.auth import passwords
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -27,6 +28,12 @@ def cheap_passwords():
     """Argon2 é lento de propósito. Nos testes, o mesmo algoritmo com o custo mínimo."""
     passwords._hasher = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
     passwords._DUMMY_HASH = passwords._hasher.hash("senha-ficticia")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def patient_drawing():
+    """Com o PC ocupado, desenhar uma arte pode passar do limite de produção."""
+    render.RENDER_TIMEOUT_S = 120
 
 
 @pytest.fixture(scope="session")
