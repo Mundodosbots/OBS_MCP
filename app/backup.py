@@ -272,9 +272,13 @@ class BackupService:
 
     async def run_now(self, wait_s: float = 10.0) -> str:
         """Botão do painel: devolve o resultado, ou avisa que continua se for demorar."""
-        await asyncio.wait({self.start()}, timeout=wait_s)
-        if self.running:
+        task = self.start()
+        await asyncio.wait({task}, timeout=wait_s)
+        if not task.done():
             return "Cópia em andamento. O resultado aparece na tela Sistema."
+        if task.cancelled() or task.exception():  # com o disco cheio, nem o resultado dá para guardar
+            raise BackupError("A cópia de segurança não chegou ao fim. Veja se o disco do sistema tem espaço livre "
+                              "e tente de novo.")
         if alert := self.status()["alerta"]:
             raise BackupError(f"Cópia de segurança: {alert}")
         return "Cópia de segurança feita."

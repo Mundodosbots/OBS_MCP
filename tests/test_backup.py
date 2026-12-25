@@ -271,6 +271,21 @@ async def test_nao_enche_o_disco(env, monkeypatch):
     assert not backup.database_copies(env.data_dir / "copias")
 
 
+@pytest.mark.parametrize("copy_fails", [True, False])
+async def test_sem_lugar_nem_para_guardar_o_resultado_nao_diz_feita(env, monkeypatch, copy_fails):
+    service = BackupService(env)
+    assert await service.run_now() == "Cópia de segurança feita."
+
+    def full(*_args) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    if copy_fails:
+        monkeypatch.setattr(service, "_copy_to", full)
+    monkeypatch.setattr(settings_store, "set_raw", full)
+    with pytest.raises(BackupError, match="não chegou ao fim"):
+        await service.run_now()
+
+
 async def test_parar_o_servico_no_meio_nao_espera_nem_deixa_resto(env, monkeypatch):
     other_disk(monkeypatch)
     monkeypatch.setattr(backup, "CHUNK", 1024)

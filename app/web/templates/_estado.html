@@ -10,7 +10,7 @@
   <dt>Transmissão</dt>
   <dd>{% if estado.transmissao.no_ar %}<span class="badge live">NO AR {{ estado.transmissao.tempo }}</span> {% endif %}<span class="level-{{ estado.transmissao.nivel }}">{{ estado.transmissao.situacao }}</span></dd>
   <dt>Gravação</dt>
-  <dd>{% if estado.gravacao.gravando %}<span class="badge live">{{ 'PAUSADA' if estado.gravacao.pausada else 'GRAVANDO' }} {{ estado.gravacao.tempo }}</span>{% else %}<span class="muted">parada</span>{% endif %}</dd>
+  <dd>{% if not estado.obs.conectado %}<span class="muted">sem notícia</span>{% elif estado.gravacao.gravando %}<span class="badge live">{{ 'PAUSADA' if estado.gravacao.pausada else 'GRAVANDO' }} {{ estado.gravacao.tempo }}</span>{% else %}<span class="muted">parada</span>{% endif %}</dd>
   {% if estado.computador %}
   <dt>Computador</dt>
   <dd class="muted">{% filter replace('.', ',') %}{{ estado.computador.quadros_por_segundo }} quadros/s · OBS usa {{ estado.computador.cpu_do_obs }}% do processador · {{ estado.computador.disco_livre_gb }} GB livres{% endfilter %}</dd>

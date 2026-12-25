@@ -25,7 +25,17 @@ from app.obs.state import ObsState
 from app.sponsors import service as sponsors
 from app.timeutil import now_local, now_utc
 from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema
-from tests.conftest import SENHA_OBS, SENHA_TESTE, act, csrf_from, login, make_token, make_user, prepare_obs
+from tests.conftest import (
+    SENHA_OBS,
+    SENHA_TESTE,
+    act,
+    csrf_from,
+    eventually,
+    login,
+    make_token,
+    make_user,
+    prepare_obs,
+)
 
 PAGES = ["/", "/controle", "/gc", "/noticias", "/patrocinadores", "/patrocinadores/novo", "/patrocinadores/1", "/artes",
          "/automacao", "/exibicoes", "/usuarios", "/usuarios/1", "/usuarios/2", "/tokens", "/auditoria", "/sistema", "/conta",
@@ -110,6 +120,14 @@ def test_todas_as_paginas_abrem(panel):
             assert response.status_code == 200, (path, response.text[:500])
             assert "None" not in text(response.text), path
         panel.portal.call(panel.services.obs.stop)
+
+
+def test_com_o_obs_sem_responder_nao_diz_que_a_gravacao_parou(panel, simulator):
+    assert "Gravação parada" in text(panel.get("/").text)
+    simulator.close()
+    panel.portal.call(eventually, lambda: not panel.services.obs.state.connected)
+    page = text(panel.get("/").text)
+    assert "Sem notícia: o OBS não está respondendo" in page and "Gravação sem notícia" in page
 
 
 def test_nome_com_html_nao_vira_html(panel):
