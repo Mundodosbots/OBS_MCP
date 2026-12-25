@@ -109,11 +109,12 @@ def test_servico(tmp_path):
     assert int(powershell("$DefaultPort")) == Settings.model_fields["port"].default
 
 
-def test_acha_o_uv_instalado_na_conta_de_outro_usuario(tmp_path):
-    uv = write(tmp_path / "Users" / "joana" / "AppData" / "Local" / "Microsoft" / "WinGet" / "Links" / "uv.exe")
-    assert powershell(f"$env:Path = ''; $env:SystemDrive = '{tmp_path}'; Find-Uv") == str(uv)
-    missing = powershell(f"$env:Path = ''; $env:SystemDrive = '{tmp_path / 'vazio'}'; try {{ Find-Uv }} catch {{ $_.Exception.Message }}")
-    assert "winget install" in missing
+@pytest.mark.parametrize("folder", ["Users/joana/AppData/Local/Microsoft/WinGet/Links", "Program Files/WinGet/Links"])
+def test_acha_o_uv_instalado_em_outra_conta_ou_para_todos(tmp_path, folder):
+    find = "$env:Path = ''; $env:SystemDrive = '%s'; Find-Uv"
+    assert powershell(find % tmp_path) == ""
+    uv = write(tmp_path / folder / "uv.exe")
+    assert Path(powershell(find % tmp_path)) == uv
 
 
 # ------------------------------------------------------------------ atualização que falha
@@ -257,6 +258,25 @@ def test_se_nem_a_volta_da_certo_diz_onde_esta_guardado(installed, tmp_path):
     assert "disco cheio" in out and f"em {saved}. Não apague" in out and "no ar" not in out.partition("disco cheio")[2]
     assert (saved / "data" / "obs_agente.db").read_text() == "banco com os dados" and (saved / "app" / "versao.txt").is_file()
     assert re.fullmatch(r"anterior-\d{8}_\d{6}", saved.name)
+
+
+@pytest.mark.parametrize("answer", ["$true", "$false"])
+def test_sem_o_uv_oferece_instalar(tmp_path, answer):
+    """Só com o sim da pessoa. Sem ele, diz o comando e não muda nada no PC."""
+    program(tmp_path / "OBS_MCP-main", tmp_path, "2")
+    with (tmp_path / "OBS_MCP-main" / "scripts" / "comum.ps1").open("a", encoding="utf-8") as shared:
+        shared.write(f"""
+            function Find-Uv {{ if (Test-Path "$Here\\uv.cmd") {{ "$Here\\uv.cmd" }} }}
+            function winget.exe {{ Write-Host "winget $args"; Set-Content "$Here\\uv.cmd" "@exit /b 1" }}
+            function Confirm-Yes([string]$Question, [bool]$Default) {{ Write-Host $Question; {answer} }}""")
+    write(tmp_path / "servico.txt", "Stopped")
+    shutil.copy(REPO_DIR / ".env.example", tmp_path / "OBS_MCP-main")
+    out = run_script(tmp_path / "OBS_MCP-main" / "scripts" / "instalar.ps1", f"-Raiz '{tmp_path / 'raiz'}'", failing="dependencias")
+    assert "Instalar o uv agora" in out
+    if answer == "$true":
+        assert "winget install --id=astral-sh.uv -e --source winget" in out and "Não consegui instalar as dependências" in out
+    else:
+        assert "Falta o programa 'uv'" in out and out.count("winget install") == 1 and not (tmp_path / "raiz").exists()
 
 
 def test_primeira_instalacao_que_falha_nao_promete_volta(tmp_path):

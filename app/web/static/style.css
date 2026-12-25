@@ -76,7 +76,7 @@ code, .mono { font-family: var(--mono); font-size: .88em; }
 .level-fora, .level-sem_noticia { color: var(--muted); }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .9rem; margin: .8rem 0; }
 .kv dt { color: var(--muted); }
-.kv dd { margin: 0; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
 .mode { font-size: 1.3rem; font-weight: 800; line-height: 1.3; margin-bottom: .4rem; }
 .state-LIGADO { color: var(--ok); }
 .state-EXECUTANDO_INSERCAO { color: var(--accent); }
@@ -135,6 +135,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: .5rem .55rem; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; font-size: .85rem; }
 .table-wrap { overflow-x: auto; }
+td > .actions { flex-wrap: nowrap; white-space: nowrap; }
 tr.on-air td { background: rgba(255, 92, 108, .1); }
 tr.on-preview td { background: rgba(47, 209, 124, .08); }
 
@@ -149,6 +150,7 @@ tr.on-preview td { background: rgba(47, 209, 124, .08); }
 .thumb { width: 96px; height: 54px; object-fit: cover; border-radius: 6px; background: #000; display: block; }
 .logo { max-width: 160px; max-height: 90px; border-radius: 6px; background: #fff; padding: .3rem; }
 .cam-buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; }
+.cam-buttons > p { grid-column: 1 / -1; margin: 0; }
 .cam-buttons button { width: 100%; height: 100%; padding: .9rem .5rem; }
 .cam-buttons button.on-air { background: #c4273a; border-color: #c4273a; color: #fff; }
 .art-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 1rem; }
@@ -174,6 +176,8 @@ tr.on-preview td { background: rgba(47, 209, 124, .08); }
   .steps .actions { justify-content: flex-start; }
   /* cada linha da tabela vira um bloco, para caber sem rolar de lado */
   table.cards tr { display: block; padding: .6rem 0; border-bottom: 1px solid var(--line); }
-  table.cards td { display: block; border: 0; padding: .2rem 0; }
+  table.cards td { display: block; border: 0; padding: .2rem 0; text-align: left; }
+  table.cards td[data-label]::before { content: attr(data-label) ": "; }
+  td > .actions { flex-wrap: wrap; }
   table.cards tr:has(> th) { display: none; }
 }

@@ -19,7 +19,7 @@
         {{ ui.campo('Endereço', 'obs_host', sys.obs_host, placeholder=env.obs_host ~ ' (este PC)') }}
       </div>
       {% if sys.obs_password %}{{ ui.marcar('Apagar a senha guardada', 'limpar_senha', False) }}{% endif %}
-      <p class="help">No OBS: menu Ferramentas → Configurações do servidor WebSocket. Marque "Ativar servidor WebSocket" e use "Mostrar informações de conexão" para ver a porta e a senha. Senha em branco aqui = continua a que já está guardada.</p>
+      <p class="help">No OBS: menu Ferramentas → Configurações do servidor WebSocket. Marque "Ativar servidor WebSocket" e use "Mostrar informações de conexão" para ver a porta e a senha. Senha em branco aqui = continua a que já está guardada. Se o OBS abriu em <b>modo de segurança</b>, o servidor WebSocket não liga: feche o OBS e abra de novo no modo normal.</p>
       {% if not neste_pc %}<div class="flash warn">O OBS precisa estar no mesmo PC que o OBS Agente: a notícia, o card e o GC são arquivos que ele abre do disco.</div>{% endif %}
       <button class="primary" type="submit">Salvar e conectar</button>
     </form>
@@ -60,7 +60,7 @@
   <h2>Programas ligados pelo login</h2>
   <p class="muted">O Claude e outros programas que se registraram para pedir acesso. Remover um deles corta o acesso de todos os usuários dele.</p>
   <div class="table-wrap">
-  <table>
+  <table class="cards">
     {% for c in clientes %}
     <tr>
       <td><b>{{ c.client_name or 'sem nome' }}</b><br><span class="mono muted wrap">{{ c.redirect_uris|join(' ') }}</span></td>

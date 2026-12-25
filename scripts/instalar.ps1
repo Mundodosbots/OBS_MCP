@@ -59,8 +59,18 @@ try {
     $App, $EnvFile, $Python = "$Raiz\app", "$Raiz\.env", "$Raiz\app\.venv\Scripts\python.exe"
     if (-not $Porta) { $Porta = Get-EnvValue $EnvFile "PORT" }
     if (-not $Porta) { $Porta = $DefaultPort }
-    $Uv = Find-Uv
     Write-Host "OBS Agente em $Raiz" -ForegroundColor White
+    $Uv = Find-Uv
+    if (-not $Uv -and -not $SemPerguntas -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        Write-Warn "Falta neste PC o 'uv', um programa livre que baixa o Python e as outras partes do sistema."
+        if (Confirm-Yes "Instalar o uv agora, pelo winget (o instalador de programas do Windows)?" $true) {
+            winget.exe install --id=astral-sh.uv -e --source winget
+            $Uv = Find-Uv
+        }
+    }
+    if (-not $Uv) {
+        throw "Falta o programa 'uv'. Abra o Terminal do Windows, cole este comando, aperte Enter e rode este script de novo:`n`n    winget install --id=astral-sh.uv -e`n"
+    }
 
     Write-Step "Pastas e programa"
     $service = Get-Service $ServiceId -ErrorAction SilentlyContinue

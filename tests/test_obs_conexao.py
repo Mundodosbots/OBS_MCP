@@ -36,7 +36,7 @@ async def test_obs_sem_senha(simulator):
 async def test_porta_fechada_e_porta_de_outro_programa(simulator):
     port = simulator.port
     simulator.close()
-    with pytest.raises(ObsOffline, match="fechado ou o servidor WebSocket"):
+    with pytest.raises(ObsOffline, match="fechado, em modo de segurança ou com o servidor WebSocket desligado"):
         await _open(port, SENHA_OBS)
 
     async def not_obs(_reader, writer):  # noqa: ANN001

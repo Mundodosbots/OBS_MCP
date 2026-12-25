@@ -53,15 +53,15 @@
 <section class="card">
   <h2>Tokens criados</h2>
   <div class="table-wrap">
-  <table>
+  <table class="cards">
     <tr><th>Nome</th><th>Usuário</th><th>Pode</th><th>Validade</th><th>Último uso</th><th>Situação</th><th></th></tr>
     {% for t, u in tokens %}
     <tr>
       <td>{{ t.name }}<br><span class="mono muted">{{ t.token_hint }}</span></td>
-      <td>{{ u.username }}</td>
-      <td class="muted">{{ 'o mesmo que o usuário' if t.permissions is none else ui.pode(t.permissions) }}</td>
-      <td class="muted">{{ fmt(t.expires_at, '%d/%m/%Y') if t.expires_at else 'sem prazo' }}</td>
-      <td class="muted">{{ fmt(t.last_used_at, '%d/%m %H:%M') }}{% if t.last_used_ip %}<br>{{ t.last_used_ip }}{% endif %}</td>
+      <td data-label="Usuário">{{ u.username }}</td>
+      <td class="muted" data-label="Pode">{{ 'o mesmo que o usuário' if t.permissions is none else ui.pode(t.permissions) }}</td>
+      <td class="muted" data-label="Validade">{{ fmt(t.expires_at, '%d/%m/%Y') if t.expires_at else 'sem prazo' }}</td>
+      <td class="muted" data-label="Último uso">{{ fmt(t.last_used_at, '%d/%m %H:%M') }}{% if t.last_used_ip %}<br>{{ t.last_used_ip }}{% endif %}</td>
       <td>{% if t.revoked_at %}<span class="badge">revogado</span>{% elif t.expires_at and t.expires_at < agora %}<span class="badge warn">vencido</span>{% else %}<span class="badge ok">ativo</span>{% endif %}</td>
       <td class="right">{% if not t.revoked_at %}{{ ui.acao('/tokens/%d/revogar' % t.id, 'Revogar', 'small danger', "Revogar o token '%s'? Quem usa ele perde o acesso na hora." % t.name) }}{% endif %}</td>
     </tr>

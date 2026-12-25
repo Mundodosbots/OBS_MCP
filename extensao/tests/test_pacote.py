@@ -7,17 +7,26 @@ import sys
 import tomllib
 import zipfile
 
-from scripts.empacotar import ARTS, LAYOUTS, ROOT, build
+from scripts.empacotar import ARTS, READY, ROOT, build
+
+
+def contents(path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as bundle:
+        return {name: bundle.read(name) for name in bundle.namelist()}
 
 
 def test_pacote_tem_tudo_e_nada_alem(tmp_path):
-    bundle = zipfile.ZipFile(build(tmp_path / "x.mcpb"))
-    names = set(bundle.namelist())
+    names = set(contents(build(tmp_path / "x.mcpb")))
     code = {p.relative_to(ROOT).as_posix() for p in ROOT.glob("obs_controller/*.py")}
     assert names == {"manifest.json", "pyproject.toml", "uv.lock", ".python-version"} | code | {f"layouts/{n}" for n in ARTS}
     assert "obs_controller/server.py" in names
-    for name in ARTS:
-        assert bundle.read(f"layouts/{name}") == (LAYOUTS / name).read_bytes()
+
+
+def test_pacote_pronto_esta_em_dia(tmp_path):
+    """É o arquivo que a pessoa baixa do repositório. Se falhar, rode: uv run python scripts/empacotar.py"""
+    ready, now = contents(READY), contents(build(tmp_path / "x.mcpb"))
+    assert sorted(ready) == sorted(now)
+    assert [name for name in now if ready[name] != now[name]] == []
 
 
 def test_extensao_instalada_usa_os_layouts_do_pacote(tmp_path):

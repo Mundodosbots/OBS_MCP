@@ -13,8 +13,8 @@ Esta extensão é o MCP, a peça que liga essa tomada ao Claude. A base é o [ob
 Precisa de: OBS 28 ou mais novo, o aplicativo **Claude para Windows** atualizado (claude.ai/download) e internet na
 primeira vez. O Claude baixa o Python e o resto sozinho.
 
-1. Leve o arquivo `obs-controller.mcpb` para o PC do OBS (um pendrive serve). Ele não vem no repositório: é gerado pelo
-   comando do fim desta página.
+1. No PC do OBS, abra [`obs-controller.mcpb`](obs-controller.mcpb) aqui no GitHub e clique em **Download raw file** (a seta
+   para baixo). Ele também vem no ZIP do repositório, na pasta `extensao`.
 2. **No OBS:** menu **Ferramentas → Configurações do servidor WebSocket**. Marque **Ativar servidor WebSocket**, deixe
    **Habilitar autenticação** marcado e a porta em 4455. Clique em **Aplicar**.
 3. **No Claude:** abra **Configurações → Aplicativo de desktop → Gerenciar** (ao lado de Extensões) **→ Configurações
@@ -81,5 +81,6 @@ uv run --group dev pytest
 uv run python scripts/empacotar.py
 ```
 
-O segundo gera `dist/obs-controller.mcpb`. Ao mudar a versão, troque em `manifest.json` e em `pyproject.toml`. As versões
-das dependências estão travadas no `uv.lock`; ao atualizar o obs-mcp, um teste falha até a lista de travas ser revista.
+O segundo refaz o `obs-controller.mcpb`: rode a cada mudança no código ou nas artes, porque um teste falha se o pacote ficar
+para trás. Ao mudar a versão, troque em `manifest.json` e em `pyproject.toml`. As versões das dependências estão travadas no
+`uv.lock`; ao atualizar o obs-mcp, um teste falha até a lista de travas ser revista.

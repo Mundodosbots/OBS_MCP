@@ -21,10 +21,6 @@ secret_key
 python/
 servico/
 
-# Extensão do Claude
-*.mcpb
-extensao/dist/
-
 # Editores e sistema
 .vscode/
 .idea/

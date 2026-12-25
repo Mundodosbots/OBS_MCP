@@ -7,6 +7,7 @@ import ipaddress
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app import ops, settings_store
@@ -56,7 +57,11 @@ async def system_obs(request: Request, principal: Principal = Depends(ALLOWED)) 
         cfg, port = settings_store.system(), d.get("obs_port", "").strip()
         if port and not (port.isdecimal() and 0 < int(port) < 65536):
             raise ops.OpError("A porta é um número de 1 a 65535. A do OBS costuma ser 4455.")
-        cfg.obs_host, cfg.obs_port = d.get("obs_host", "").strip(), int(port) if port else None
+        try:
+            cfg.obs_host = settings_store.SystemConfig(obs_host=d.get("obs_host", "")).obs_host
+        except ValidationError as exc:
+            raise ops.OpError(f"Endereço: {exc.errors()[0]['ctx']['error']}.") from exc
+        cfg.obs_port = int(port) if port else None
         if d.get("obs_password") or d.get("limpar_senha") == "1":
             cfg.obs_password = "" if d.get("limpar_senha") == "1" else d["obs_password"]
         settings_store.save(settings_store.KEY_SYSTEM, cfg, changed=("obs_host", "obs_port", "obs_password"))

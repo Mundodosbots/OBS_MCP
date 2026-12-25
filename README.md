@@ -11,7 +11,7 @@ coisas:
 - **Claude.** Ligado ao sistema, o Claude opera o OBS pela conversa e monta as artes dos patrocinadores.
 
 Feito para a Rádio 93 FM / Hits Prime, de Sinop (MT). Quem quer só conversar com o OBS pelo Claude, sem painel e sem
-automático, pode começar pela [extensão](extensao/README.md), que se instala com dois cliques.
+automático, pode começar pela [extensão](extensao/README.md): um arquivo só, que o próprio Claude instala.
 
 **Nesta página:** [Instalar](#instalar-no-pc-do-obs) · [Primeiros passos](#primeiros-passos) · [Dia a dia](#no-dia-a-dia) ·
 [Modo automático](#como-o-modo-automático-funciona) · [Patrocinadores](#patrocinadores-e-artes) ·
@@ -25,22 +25,16 @@ Você precisa de Windows 10 ou 11 (64 bits), OBS 32 ou mais novo e internet. Lev
 
 1. **No OBS**, abra **Ferramentas → Configurações do servidor WebSocket**, marque **Ativar servidor WebSocket**, deixe
    **Habilitar autenticação** marcado e clique em **OK**. É por essa porta que o sistema conversa com o OBS.
-2. **Instale o uv**, o programa que baixa o resto. Aperte a tecla Windows, digite `powershell`, abra, cole a linha abaixo e
-   aperte Enter:
-
-   ```powershell
-   winget install --id=astral-sh.uv -e
-   ```
-
-3. **Baixe o sistema.** No alto desta página, clique no botão verde **Code** e em **Download ZIP**. Na pasta Downloads, clique
+2. **Baixe o sistema.** No alto desta página, clique no botão verde **Code** e em **Download ZIP**. Na pasta Downloads, clique
    com o botão direito no arquivo e escolha **Extrair Tudo**.
-4. Na pasta extraída, abra **scripts**, clique com o botão direito em **instalar.ps1** e escolha **Executar com o
+3. Na pasta extraída, abra **scripts**, clique com o botão direito em **instalar.ps1** e escolha **Executar com o
    PowerShell** (no Windows 11 pode estar dentro de **Mostrar mais opções**). Aceite o pedido de administrador.
-5. Responda ao que ele perguntar:
+4. Responda ao que ele perguntar:
+   - se pode instalar o **uv**, o programa livre que baixa o resto, quando ele ainda não está no PC: Enter = sim;
    - um usuário e uma senha para o painel (nada aparece na tela enquanto você digita a senha: é assim mesmo);
    - se pode usar a porta e a senha que o OBS deste PC já tem: Enter = sim;
    - se o painel deve abrir em outros aparelhos da rede: Enter = não. Dá para mudar depois.
-6. Abra o atalho **Painel do OBS**, que apareceu na área de trabalho, e entre com o usuário que você criou.
+5. Abra o atalho **Painel do OBS**, que apareceu na área de trabalho, e entre com o usuário que você criou.
 
 O sistema fica em `D:\OBS-AGENTE` (em `C:\OBS-AGENTE`, se o PC não tiver disco D:), liga junto com o Windows e religa sozinho
 se cair. A pasta baixada pode ser apagada.
@@ -181,12 +175,14 @@ arquivo junto.
 
 | O que você vê | O que fazer |
 |---|---|
+| "Falta o programa 'uv'" | Aperte a tecla Windows, digite `powershell`, abra, cole `winget install --id=astral-sh.uv -e`, aperte Enter e rode o `instalar.ps1` de novo. |
 | "A senha do OBS não confere" | Em **Sistema**, clique em **Ler a porta e a senha do OBS deste PC**. |
 | "Sem conexão com o OBS" | Abra o OBS. Se ele já está aberto, confira se **Ativar servidor WebSocket** está marcado. |
 | O OBS abriu em modo de segurança | Nesse modo o servidor WebSocket não liga. Feche o OBS e abra normalmente. |
 | A rádio fica muda em uma câmera | Com a câmera que tem som no ar, Início → **Medir agora** e depois **Levar o som**. |
 | O som ficou dobrado | A mesma fonte está em dois lugares: no OBS, tire a que está em **Configurações → Áudio** ou a que está dentro da cena. |
 | "A imagem no ar não acompanhou a troca de cena" | No OBS, em modo estúdio, clique na engrenagem ao lado das transições e desmarque **Duplicar fontes**. |
+| Depois de um corte rápido ficaram duas imagens misturadas, ou a imagem parou | É um defeito do próprio OBS em cena com transição só dela. Corte de novo para a câmera e, no OBS, com o botão direito na cena, deixe **Sobrepor transição** sem nenhuma escolhida. |
 | O letreiro não aparece numa câmera nova | GC → **Colocar o GC nas câmeras**. |
 | Um patrocinador nunca entra | Abra o cadastro dele: a situação e o motivo aparecem ali. |
 | Esqueceu a senha do painel | Outro administrador troca em **Usuários**. Se não houver outro, use o comando abaixo. |
@@ -218,14 +214,16 @@ rode `desinstalar.ps1`; os dados ficam.
 **Testado** com OBS 32.2.2 no Windows 11, com vídeos no lugar das câmeras e gravando a saída para medir: som contínuo durante as
 entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e desligado,
 operador cortando no meio, PÂNICO, OBS fechado e aberto de novo, sistema parado e derrubado no meio de uma entrada. Além disso,
-mais de 400 testes automáticos rodam contra um OBS simulado.
+mais de 500 testes automáticos rodam contra um OBS simulado, e a instalação, a atualização (também falhando no meio) e a volta
+de uma cópia foram ensaiadas do começo ao fim com o serviço do Windows, o firewall e as permissões de mentira.
 
 **Ainda não testado:**
 
-- OBS 33 (a rádio usa o 33.0.3);
+- OBS 33 (a rádio usa o 33.0.3): os pedidos que o sistema faz são os mesmos, conferido no código do obs-websocket, mas falta
+  o teste nele de verdade;
 - webcams e mesa de som de verdade;
 - uma transmissão real para YouTube, Facebook ou outro serviço;
-- os scripts de instalação num PC limpo: foram conferidos por partes, sem instalar o serviço;
+- os scripts de instalação num PC limpo, com o serviço do Windows de verdade;
 - o Claude conectando por um túnel.
 
 Por isso, faça o [primeiro teste](#o-primeiro-teste-com-a-transmissão-parada) com a transmissão parada.

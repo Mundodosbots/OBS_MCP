@@ -66,10 +66,9 @@ function Find-Uv {
     # Aberto como administrador, o PowerShell pode não enxergar o que foi instalado na conta de quem usa o PC.
     $command = Get-Command uv.exe -ErrorAction SilentlyContinue
     if ($command) { return $command.Source }
-    $places = "AppData\Local\Microsoft\WinGet\Links\uv.exe", ".local\bin\uv.exe" | ForEach-Object { "$env:SystemDrive\Users\*\$_" }
-    $found = Get-ChildItem $places -ErrorAction SilentlyContinue | Select-Object -First 1
+    $places = "Users\*\AppData\Local\Microsoft\WinGet\Links\uv.exe", "Users\*\.local\bin\uv.exe", "Program Files\WinGet\Links\uv.exe"
+    $found = $places | ForEach-Object { Get-ChildItem "$env:SystemDrive\$_" -ErrorAction SilentlyContinue } | Select-Object -First 1
     if ($found) { return $found.FullName }
-    throw "Falta o programa 'uv'. Abra o Terminal do Windows, cole este comando, aperte Enter e rode este script de novo:`n`n    winget install --id=astral-sh.uv -e`n"
 }
 
 function Copy-Folder([string]$From, [string]$To, [string[]]$Except = @()) {

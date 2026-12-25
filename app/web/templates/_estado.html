@@ -13,7 +13,7 @@
   <dd>{% if estado.gravacao.gravando %}<span class="badge live">{{ 'PAUSADA' if estado.gravacao.pausada else 'GRAVANDO' }} {{ estado.gravacao.tempo }}</span>{% else %}<span class="muted">parada</span>{% endif %}</dd>
   {% if estado.computador %}
   <dt>Computador</dt>
-  <dd class="muted">{{ estado.computador.quadros_por_segundo }} quadros/s · OBS usa {{ estado.computador.cpu_do_obs }}% do processador · {{ estado.computador.disco_livre_gb }} GB livres</dd>
+  <dd class="muted">{% filter replace('.', ',') %}{{ estado.computador.quadros_por_segundo }} quadros/s · OBS usa {{ estado.computador.cpu_do_obs }}% do processador · {{ estado.computador.disco_livre_gb }} GB livres{% endfilter %}</dd>
   <dt>OBS</dt>
   <dd class="muted">{{ estado.obs.versao }} · coleção de cenas "{{ estado.obs.colecao_de_cenas }}"</dd>
   {% endif %}

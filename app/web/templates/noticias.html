@@ -22,19 +22,19 @@
     <tr>
       <td>{% if n.imagem %}<img class="thumb" src="{{ n.imagem }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="badge warn">sem imagem</span>{% endif %}</td>
       <td><a href="{{ n.link }}" target="_blank" rel="noopener noreferrer">{{ n.titulo }}</a><br><span class="muted">{{ n.publicada_em or 'sem data' }}{% if n.exibicoes %} · exibida {{ n.exibicoes }} vez{{ 'es' if n.exibicoes > 1 }}{% endif %}</span></td>
-      <td class="pill-list">
+      <td><div class="pill-list">
         {% if n.bloqueada %}<span class="badge danger">bloqueada</span>{% endif %}
         {% if n.exibida_hoje %}<span class="badge ok">exibida hoje</span>{% endif %}
         {% if n.elegivel %}<span class="badge">na fila</span>{% elif not n.dentro_da_janela %}<span class="badge">antiga</span>{% endif %}
-      </td>
-      <td class="actions">
+      </div></td>
+      <td><div class="actions">
         {% if n.bloqueada %}
         {{ ui.acao('/noticias/%d/desbloquear' % n.id, 'Desbloquear', 'small') }}
         {% else %}
         {{ ui.acao('/noticias/%d/bloquear' % n.id, 'Bloquear', 'small') }}
         {{ ui.acao('/noticias/%d/inserir' % n.id, 'Exibir agora', 'small primary', 'Colocar esta notícia no ar agora?') }}
         {% endif %}
-      </td>
+      </div></td>
     </tr>
     {% else %}
     <tr><td class="muted">Nenhuma notícia ainda. Use "Buscar agora".</td></tr>

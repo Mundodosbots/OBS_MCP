@@ -115,8 +115,8 @@ class ObsClient:
         except socket.gaierror as exc:
             raise ObsOffline(f"Não achei o computador '{host}' na rede.") from exc
         except OSError as exc:
-            raise ObsOffline(f"Sem conexão com o OBS em {where}: ele está fechado ou o servidor WebSocket está "
-                             f"desligado ({WHERE}).") from exc
+            raise ObsOffline(f"Sem conexão com o OBS em {where}: ele está fechado, em modo de segurança ou com o servidor "
+                             f"WebSocket desligado ({WHERE}).") from exc
         client = cls(connection, on_event, timeout_s)
         try:
             async with asyncio.timeout(timeout_s):

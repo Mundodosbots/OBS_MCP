@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -66,6 +67,8 @@ class Switcher:
         self.obs = obs
         self._lock = asyncio.Lock()
         self._running: set[asyncio.Task] = set()
+        self._previewed: deque[str] = deque(maxlen=20)  # cenas (uuid) que passaram pelo preview desde o começo da troca
+        obs.add_event_listener(self._on_event)
 
     async def cut(self, scene: Scene, transition: TransitionConfig | None, *, only_from: Scene | None = None,
                   give_back_preview: bool = False, remember: Remember | None = None) -> CutResult:
@@ -88,6 +91,10 @@ class Switcher:
             await asyncio.wait(set(self._running))
         await self._settled()
 
+    def _on_event(self, name: str, data: dict[str, Any]) -> None:
+        if name == "CurrentPreviewSceneChanged":
+            self._previewed.append(data["sceneUuid"])
+
     def _finished(self, task: asyncio.Task) -> None:
         self._running.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
@@ -98,6 +105,7 @@ class Switcher:
         loop = asyncio.get_running_loop()
         async with self._lock:
             await self._settled()
+            self._previewed.clear()
             state = await self.obs.fresh()
             if only_from is not None and state.program != only_from:
                 raise OperatorTookOver(state.program)
@@ -117,6 +125,11 @@ class Switcher:
                 before = await self._ask(*steps, scenes=[scene])
                 at = loop.time()
                 await self._wait(ended, (transition.duration_s if transition else SETTLE_S) + END_MARGIN_S)
+                # no fim o OBS joga ali a que saiu do ar: se passou outra pelo preview, foi o operador que escolheu
+                picked = [uuid for uuid in self._previewed if uuid not in (scene.uuid, before.uuid if before else "")]
+                if setup.preview and picked:
+                    setup.preview = picked[-1]
+                    remember(setup)
                 if only_from is None or before == only_from:  # senão, quem pediu é que decide para onde voltar
                     entered = {scene} if before in (None, state.program) else {scene, before}
                     await self._unfreeze(entered, state.collection, setup, remember)

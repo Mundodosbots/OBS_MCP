@@ -4,14 +4,14 @@
 {% block content %}
 <h1>Usuários</h1>
 <section class="card table-wrap">
-  <table>
+  <table class="cards">
     <tr><th>Usuário</th><th>Papel</th><th>Pode fazer</th><th>Último login</th><th></th></tr>
     {% for u in usuarios %}
     <tr>
       <td><b>{{ u.username }}</b>{% if not u.active %} <span class="badge">inativo</span>{% endif %}{% if u.display_name %}<br><span class="muted">{{ u.display_name }}</span>{% endif %}</td>
       <td>{{ PAPEIS[u.role] }}</td>
-      <td class="muted">{% if u.role == 'operador' %}{{ ui.pode(u.permissions) if u.permissions else 'nada ainda' }}{% elif u.role == 'admin' %}tudo, menos a tela Sistema{% else %}tudo{% endif %}</td>
-      <td class="muted">{{ fmt(u.last_login_at, '%d/%m %H:%M') }}</td>
+      <td class="muted" data-label="Pode fazer">{% if u.role == 'operador' %}{{ ui.pode(u.permissions) if u.permissions else 'nada ainda' }}{% elif u.role == 'admin' %}tudo, menos a tela Sistema{% else %}tudo{% endif %}</td>
+      <td class="muted" data-label="Último login">{{ fmt(u.last_login_at, '%d/%m %H:%M') }}</td>
       <td class="right">{% if pode_gerenciar(u.role) or u.id == principal.user_id %}<a class="btn small" href="/usuarios/{{ u.id }}">Editar</a>{% endif %}</td>
     </tr>
     {% endfor %}

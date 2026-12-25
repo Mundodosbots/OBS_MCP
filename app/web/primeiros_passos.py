@@ -9,6 +9,7 @@ from app.obs import resolver
 from app.obs.client import ObsError
 from app.obs.items import read_items
 from app.obs.scenes import RECIPES, part_of
+from app.ops import sponsor_status
 from app.services import Services
 from app.sponsors import service as sponsors
 
@@ -54,13 +55,26 @@ async def list_steps(services: Services) -> list[Step]:
         except ObsError as exc:  # o OBS fechou, ou está trocando de coleção, bem agora
             done, text, actions = False, str(exc), []
         steps.append(Step(title, done, text, actions))
-    active = sponsors.list_sponsors(active_only=True)
-    steps.append(Step("Patrocinador cadastrado", bool(active),
-                      f"{len(active)} no rodízio." if active else "Sem patrocinador, só as notícias entram.",
-                      [] if active else [Action("Cadastrar", "/patrocinadores/novo", "patrocinadores", link=True)]))
-    on = services.engine.display_state() != "DESLIGADO"
-    steps.append(Step("Modo automático ligado", on, "Tudo certo." if on else "Quando o resto estiver pronto, use o botão LIGAR."))
-    return steps
+    return [*steps, _sponsors(), _automation(services)]
+
+
+def _sponsors() -> Step:
+    title, active, ready = "Patrocinador cadastrado", sponsors.list_sponsors(active_only=True), sponsors.eligible_sponsors()
+    if not active:
+        return Step(title, False, "Sem patrocinador, só as notícias entram.",
+                    [Action("Cadastrar", "/patrocinadores/novo", "patrocinadores", link=True)])
+    out = [f"{s.name} ({sponsor_status(s)})" for s in active if s.id not in {sponsor.id for sponsor in ready}]
+    text = f"{len(ready)} no rodízio." if ready else "Nenhum pode entrar ainda."
+    return Step(title, bool(ready), f"{text} Fora do rodízio: {', '.join(out)}." if out else text,
+                [Action("Ver", "/patrocinadores", "patrocinadores", link=True)] if out else [])
+
+
+def _automation(services: Services) -> Step:
+    now = services.engine.status()
+    off = now["estado"] == "DESLIGADO"
+    # uma pausa é do dia a dia, não um passo que falta
+    return Step("Modo automático ligado", now["estado"] not in ("DESLIGADO", "ERRO"),
+                "Quando o resto estiver pronto, use o botão LIGAR." if off else f"{now['estado_texto']}.")
 
 
 Result = tuple[bool, str, list[Action]]

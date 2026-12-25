@@ -80,11 +80,11 @@
     {% for cena in state.scenes %}
     <tr class="{{ 'on-air' if cena == state.program else ('on-preview' if cena == state.preview else '') }}">
       <td class="wrap">{{ cena.name }}{% if papeis[cena.uuid] %} <span class="badge">{{ NOMES_PAPEL[papeis[cena.uuid]] }}</span>{% endif %}</td>
-      <td class="actions right">
+      <td><div class="actions right">
         {{ ui.acao('/controle/cortar', 'Corte', 'small', campos={'cena': cena.uuid}) }}
         {{ ui.acao('/controle/cortar', 'Esmaecer', 'small', campos={'cena': cena.uuid, 'transicao': 'fade'}) }}
         {% if state.studio_mode %}{{ ui.acao('/controle/preview', 'Preview', 'small', campos={'cena': cena.uuid}) }}{% endif %}
-      </td>
+      </div></td>
     </tr>
     {% endfor %}
   </table>
@@ -96,7 +96,7 @@
 <section class="card">
   <div class="title-row"><h2>Som</h2>{% if principal.has('ver_estado') %}{{ ui.acao('/controle/medir-som', 'Medir o som no ar') }}{% endif %}</div>
   <div class="table-wrap">
-  <table>
+  <table class="cards">
     {% for s in sons %}
     <tr>
       <td class="wrap">{{ s.nome }}{% if s.som_global %} <span class="muted">(toca em todas as cenas)</span>{% endif %}</td>

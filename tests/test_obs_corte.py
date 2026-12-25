@@ -97,6 +97,24 @@ async def test_preview_que_o_operador_trocou_no_meio_fica(obs, sim, simulator):
     assert sim.preview == other
 
 
+@pytest.mark.parametrize(("picked", "expected"), [
+    (["INTERVALO"], "INTERVALO"), (["VINHETA", "INTERVALO", "CAM FRENTE"], "INTERVALO"),
+    (["CAM FRENTE"], "CAM LADO"), (["ARTE"], "CAM LADO")])  # estas duas, o próprio OBS pode ter posto lá: não dá para saber
+async def test_preview_escolhido_durante_a_transicao_nao_se_perde(obs, sim, simulator, picked, expected):
+    """No fim da transição o OBS joga no preview a cena que saiu do ar, por cima da que o operador acabou de escolher."""
+    switcher = await _ready(obs)
+    simulator.run(lambda: sim.r_SetStudioModeEnabled({"studioModeEnabled": True}))
+    for name in ("INTERVALO", "VINHETA"):
+        simulator.run(lambda name=name: sim.add_scene(name))
+    saved = []
+    for target in ("ARTE", "CAM FRENTE"):  # na entrada e na volta
+        sim.preview = sim.scene("CAM LADO").uuid
+        sim.once("SceneTransitionStarted", lambda: [sim._set_preview(sim.scene(name).uuid) for name in picked])
+        await switcher.cut(scene(obs, target), FADE, give_back_preview=True, remember=lambda s: saved.append(s and s.preview))
+        assert (sim.on_screen, sim.scenes[sim.preview].name) == (target, expected)
+        assert saved[-2:] == [sim.scene(expected).uuid, None]
+
+
 async def test_transicao_propria_da_cena_e_tirada_e_devolvida(obs, sim):
     switcher = await _ready(obs)
     sim.scene("ARTE").override = ("Esmaecer", 900)

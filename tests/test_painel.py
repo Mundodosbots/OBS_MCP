@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app import backup, settings_store
+from app.automation.engine import Mode
 from app.db.models import AuditLog, DisplayLog, NewsItem, PersonalToken, User
 from app.db.session import db_session
 from app.main import MAX_BODY
@@ -383,6 +384,29 @@ def test_primeiros_passos_do_comeco_ao_fim(panel):
     assert "Primeiros passos" not in panel.get("/").text  # tudo pronto: o quadro sai da frente
 
 
+def test_primeiros_passos_nao_dizem_que_esta_certo_o_que_nao_esta(panel):
+    def step(title: str) -> tuple[bool, str]:
+        page = BeautifulSoup(panel.get("/painel/primeiros-passos").text, "html.parser")
+        [found] = [li for li in page.select("li") if li.b.get_text() == title]
+        return "done" in found["class"], found.select_one(".muted").get_text()
+
+    sponsors.create_sponsor({"name": "Ótica Exemplo", "material_type": "arquivo"})
+    sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "card", "valid_until": "2026-01-31"})
+    assert step("Patrocinador cadastrado") == (
+        False, "Nenhum pode entrar ainda. Fora do rodízio: Padaria Exemplo (fora da validade), Ótica Exemplo (sem arquivo).")
+    sponsors.create_sponsor({"name": "Mercado Exemplo", "material_type": "card"})
+    done, words = step("Patrocinador cadastrado")
+    assert done and words.startswith("1 no rodízio. Fora do rodízio: Padaria")
+
+    engine = panel.services.engine
+    act(panel, "/automacao/ligar")
+    assert step("Modo automático ligado") == (True, "Ligado.")
+    engine.mode = Mode.PAUSADO_MANUAL
+    assert "Pausado: alguém trocou a cena" in step("Modo automático ligado")[1]
+    engine.stuck = "o OBS está fechado"
+    assert step("Modo automático ligado") == (False, "Erro: tentando voltar para a câmera: o OBS está fechado.")
+
+
 @pytest.mark.parametrize("on_air", ["CAM FRENTE", "CAM LADO"])
 def test_camera_sem_o_som_da_radio_tem_o_botao_que_resolve(panel, on_air):
     prepare_obs(panel)
@@ -424,6 +448,12 @@ def test_gc_pelo_painel(panel):
 
 
 # ------------------------------------------------------------------- notícias
+def test_celula_de_tabela_continua_celula():
+    """Os botões e as etiquetas ficam num bloco dentro da célula: com `display: flex`, ela sai da coluna dela."""
+    for file in Path("app/web/templates").glob("*.html"):
+        assert not re.search(r'<td[^>]*class="[^"]*(actions|pill-list)', file.read_text(encoding="utf-8")), file.name
+
+
 def test_noticias_pelo_painel(panel):
     fill(panel)
     news_id = 1
@@ -753,6 +783,14 @@ def test_porta_errada_do_obs(panel):
     assert act(panel, "/sistema/obs", {"obs_port": "abc"}).startswith("erro: A porta")
     assert act(panel, "/sistema/obs", {"obs_port": "99999"}).startswith("erro: A porta")
     assert settings_store.system().obs_port is None
+
+
+@pytest.mark.parametrize("host", ["http://127.0.0.1", "127.0.0.1:4455", "meu pc", "10.0.0.5/obs"])
+def test_endereco_errado_do_obs_e_recusado(panel, host):
+    notice = act(panel, "/sistema/obs", {"obs_host": host, "obs_port": "4455", "obs_password": "outra"})
+    assert notice.startswith("erro: Endereço: escreva só o nome ou o IP do computador, sem http:// e sem a porta")
+    saved = settings_store.system()
+    assert (saved.obs_host, saved.obs_port, saved.obs_password) == ("", None, "") and settings_store.problems() == []
 
 
 def test_endereco_publico(panel):
