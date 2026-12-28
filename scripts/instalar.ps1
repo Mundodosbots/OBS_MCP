@@ -9,7 +9,7 @@
      versão instalada, guarda ela inteira, com o banco, e devolve tudo se algum passo daqui para a frente falhar;
   2. copia o programa para <Raiz>\app, se ele estiver em outra pasta;
   3. na primeira vez, cria o arquivo .env com uma chave secreta nova;
-  4. baixa o Python 3.12 e as dependências para dentro da <Raiz>;
+  4. baixa o uv, o Python 3.12 e as dependências para dentro da <Raiz>;
   5. cria ou atualiza o banco, guardando antes uma cópia dele;
   6. pergunta o usuário do painel, se usa a senha do OBS deste PC e se abre o painel para a rede;
   7. instala e liga o serviço do Windows "obs-agente";
@@ -60,17 +60,6 @@ try {
     if (-not $Porta) { $Porta = Get-EnvValue $EnvFile "PORT" }
     if (-not $Porta) { $Porta = $DefaultPort }
     Write-Host "OBS Agente em $Raiz" -ForegroundColor White
-    $Uv = Find-Uv
-    if (-not $Uv -and -not $SemPerguntas -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
-        Write-Warn "Falta neste PC o 'uv', um programa livre que baixa o Python e as outras partes do sistema."
-        if (Confirm-Yes "Instalar o uv agora, pelo winget (o instalador de programas do Windows)?" $true) {
-            winget.exe install --id=astral-sh.uv -e --source winget
-            $Uv = Find-Uv
-        }
-    }
-    if (-not $Uv) {
-        throw "Falta o programa 'uv'. Abra o Terminal do Windows, cole este comando, aperte Enter e abra o INSTALAR de novo:`n`n    winget install --id=astral-sh.uv -e`n"
-    }
 
     Write-Step "Pastas e programa"
     $service = Get-Service $ServiceId -ErrorAction SilentlyContinue
@@ -92,6 +81,7 @@ try {
     Write-Step "Python e dependências (na primeira vez demora alguns minutos)"
     $env:UV_PYTHON_INSTALL_DIR, $env:UV_PYTHON_PREFERENCE, $env:UV_LINK_MODE = "$Raiz\python", "only-managed", "copy"
     $env:OBS_AGENTE_ENV_FILE = $EnvFile
+    $Uv = Get-Uv "$Raiz\uv"
     Set-Location $App
     & $Uv sync --locked --no-dev
     if ($LASTEXITCODE -ne 0) { throw "Não consegui instalar as dependências. Confira a internet e rode de novo." }

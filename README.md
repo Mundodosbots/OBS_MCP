@@ -29,9 +29,8 @@ Você precisa de Windows 10 ou 11 (64 bits), OBS 32 ou mais novo e internet. Lev
    com o botão direito no arquivo e escolha **Extrair Tudo**.
 3. Na pasta extraída, dê dois cliques em **INSTALAR** e aceite o pedido de administrador. Se antes aparecer o aviso "O Windows
    protegeu o computador", clique em **Mais informações** e em **Executar assim mesmo**: ele avisa de todo arquivo baixado que
-   não conhece.
-4. Responda ao que ele perguntar:
-   - se pode instalar o **uv**, o programa livre que baixa o resto, quando ele ainda não está no PC: Enter = sim;
+   não conhece. Se quem bloqueou foi o **Controle de Aplicativo Inteligente**, veja [Se der errado](#se-der-errado).
+4. Espere alguns minutos, enquanto ele baixa as partes do sistema, e responda ao que ele perguntar:
    - um usuário e uma senha para o painel (nada aparece na tela enquanto você digita a senha: é assim mesmo);
    - se pode usar a porta e a senha que o OBS deste PC já tem: Enter = sim;
    - se o painel deve abrir em outros aparelhos da rede: Enter = não. Dá para mudar depois.
@@ -176,7 +175,7 @@ arquivo junto.
 
 | O que você vê | O que fazer |
 |---|---|
-| "Falta o programa 'uv'" | Aperte a tecla Windows, digite `powershell`, abra, cole `winget install --id=astral-sh.uv -e`, aperte Enter e abra o **INSTALAR** de novo. |
+| "O Controle de Aplicativo Inteligente bloqueou um arquivo" | Essa proteção do Windows 11 só aceita programa com assinatura digital ou que a Microsoft já conhece, e [não deixa liberar um só](https://support.microsoft.com/pt-br/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003). Este sistema não tem assinatura: para usar, é preciso desligar a proteção em **Segurança do Windows → Controle de aplicativos e do navegador**. O antivírus continua ligado, mas o Windows passa a só avisar sobre programas desconhecidos. Se ela for ligada de novo, o sistema pode parar. |
 | O arquivo abre no Bloco de Notas, ou a janela abre e fecha sem fazer nada | Você está na pasta `scripts`. Volte uma pasta e use os arquivos de dois cliques: **INSTALAR**, **ATUALIZAR**, **RESTAURAR** e **DESINSTALAR**. |
 | No acesso remoto, a tela fica preta na hora de instalar | É o Windows pedindo a permissão de administrador. Alguém precisa clicar em **Sim** no próprio PC. |
 | "A senha do OBS não confere" | Em **Sistema**, clique em **Ler a porta e a senha do OBS deste PC**. |

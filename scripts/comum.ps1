@@ -12,6 +12,10 @@ $Shortcut = Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) "
 $WinSWUrl = "https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe"
 $WinSWHash = "05B82D46AD331CC16BDC00DE5C6332C1EF818DF8CEEFCD49C726553209B3A0DA"
 
+# uv: programa livre que baixa o Python e as bibliotecas. Pelo winget não dá: como administrador, ele recusa.
+$UvUrl = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip"
+$UvHash = "4599E5FCAB7F4EB1C1524C2EAD0A95F825971B5D32015CDC22477193B4B7E27F"
+
 $SystemAccount, $Admins, $Users = "*S-1-5-18", "*S-1-5-32-544", "*S-1-5-32-545"  # iguais em qualquer idioma
 
 function Write-Step([string]$Text) { Write-Host ""; Write-Host "==> $Text" -ForegroundColor Cyan }
@@ -54,7 +58,7 @@ function Get-InstalledRoot {
 function Test-OwnFolder([string]$Path) {
     # A instalação muda as permissões da pasta inteira: na primeira vez, ela não pode ter nada que não seja do sistema.
     if (Test-Path "$Path\.env") { return $true }  # já instalado
-    $ours = "app", "data", "media", "python", "servico"
+    $ours = "app", "data", "media", "python", "servico", "uv"
     return -not (Get-ChildItem $Path -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $ours })
 }
 
@@ -65,17 +69,34 @@ function Get-DefaultRoot([string]$Source) {
     return $(if ($disk) { "D:\OBS-AGENTE" } else { "C:\OBS-AGENTE" })
 }
 
-function Find-Uv {
-    # Aberto como administrador, o PowerShell pode não enxergar o que foi instalado na conta de quem usa o PC.
-    $command = Get-Command uv.exe -ErrorAction SilentlyContinue
-    if ($command) { return $command.Source }
-    # O winget só cria o atalho em Links quando é administrador. Sem isso, o programa fica só em Packages.
-    $places = "Users\*\AppData\Local\Microsoft\WinGet\Links\uv.exe", "Users\*\.local\bin\uv.exe", "Program Files\WinGet\Links\uv.exe",
-        "Users\*\AppData\Local\Microsoft\WinGet\Packages\astral-sh.uv_*\uv.exe", "Program Files\WinGet\Packages\astral-sh.uv_*\uv.exe"
-    $found = $places | ForEach-Object { Get-ChildItem "$env:SystemDrive\$_" -ErrorAction SilentlyContinue } | Select-Object -First 1
-    if ($found) { return $found.FullName }
+# ------------------------------------------------------------------ programas de fora
+function Save-Checked([string]$Url, [string]$File, [string]$Hash, [string]$From) {
+    # Baixa só o que ainda não está aqui, e só aceita o arquivo certo.
+    if ((Test-Path $File) -and (Get-FileHash $File -Algorithm SHA256).Hash -eq $Hash) { return }
+    $partial, $name = "$File.parcial", (Split-Path $File -Leaf)
+    if ($From) { Copy-Item $From $partial -Force }
+    else {
+        try { Invoke-WebRequest $Url -OutFile $partial -UseBasicParsing }
+        catch { throw "Não consegui baixar o $name do GitHub ($($_.Exception.Message)). Confira a internet e tente de novo." }
+    }
+    if ((Get-FileHash $partial -Algorithm SHA256).Hash -ne $Hash) {
+        Remove-Item $partial
+        throw "O $name não veio como deveria. Tente de novo; se continuar, não use este arquivo."
+    }
+    Move-Item $partial $File -Force
 }
 
+function Install-WinSW([string]$Exe, [string]$From) { Save-Checked $WinSWUrl $Exe $WinSWHash $From }
+
+function Get-Uv([string]$Folder) {
+    # Fica só na pasta do sistema, sempre na versão testada, sem mexer no que o PC já tiver.
+    New-Item $Folder -ItemType Directory -Force | Out-Null
+    Save-Checked $UvUrl "$Folder\uv.zip" $UvHash
+    Expand-Archive "$Folder\uv.zip" $Folder -Force
+    return "$Folder\uv.exe"
+}
+
+# ------------------------------------------------------------------ cópia do programa
 function Copy-Folder([string]$From, [string]$To, [string[]]$Except = @()) {
     # Deixa <To> igual a <From>, menos o que estiver em $Except (opções do robocopy).
     robocopy $From $To /MIR /MT /R:2 /W:2 /NFL /NDL /NJH /NJS /NP @Except | Out-Null
@@ -135,17 +156,6 @@ function New-EnvFile([string]$Template, [string]$File, [string]$Root, [int]$Port
 }
 
 # ------------------------------------------------------------------ serviço
-function Install-WinSW([string]$Exe, [string]$From) {
-    if ((Test-Path $Exe) -and (Get-FileHash $Exe -Algorithm SHA256).Hash -eq $WinSWHash) { return }
-    $partial = "$Exe.parcial"
-    if ($From) { Copy-Item $From $partial -Force } else { Invoke-WebRequest $WinSWUrl -OutFile $partial -UseBasicParsing }
-    if ((Get-FileHash $partial -Algorithm SHA256).Hash -ne $WinSWHash) {
-        Remove-Item $partial
-        throw "O programa do serviço (WinSW) não veio como deveria. Tente de novo; se continuar, não use este arquivo."
-    }
-    Move-Item $partial $Exe -Force
-}
-
 function Write-ServiceXml([string]$Template, [string]$File, [string]$Root) {
     $xml = [IO.File]::ReadAllText($Template).Replace("{{RAIZ}}", [Security.SecurityElement]::Escape($Root))
     [IO.File]::WriteAllText($File, $xml)

@@ -3,12 +3,17 @@ temporária. O que cria serviço e regra de firewall não roda aqui."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import venv
+import zipfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from xml.etree import ElementTree
 
 import pytest
@@ -87,7 +92,8 @@ def test_copia_do_programa(tmp_path):
 
 
 @pytest.mark.parametrize(("others", "expected"), [
-    ([], "sim"), (["fotos/a.jpg"], "não"), (["fotos/a.jpg", ".env"], "sim")])  # com .env, já é uma instalação
+    ([], "sim"), (["fotos/a.jpg"], "não"), (["fotos/a.jpg", ".env"], "sim"),  # com .env, já é uma instalação
+    (["uv/uv.exe", "python/x", "data/x"], "sim")])  # o que sobra de uma instalação que parou no meio
 def test_a_primeira_instalacao_so_numa_pasta_propria(tmp_path, others, expected):
     for name in ("app/pyproject.toml", *others):
         write(tmp_path / "raiz" / name)
@@ -123,16 +129,30 @@ def test_servico(tmp_path):
     assert int(powershell("$DefaultPort")) == Settings.model_fields["port"].default
 
 
-WINGET = "Users/joana/AppData/Local/Microsoft/WinGet"
+def test_baixa_o_uv_uma_vez_e_so_aceita_o_arquivo_certo(tmp_path):
+    class GitHub(SimpleHTTPRequestHandler):
+        downloads = 0
 
+        def do_GET(self) -> None:
+            GitHub.downloads += 1
+            super().do_GET()
 
-@pytest.mark.parametrize("folder", [f"{WINGET}/Links", "Program Files/WinGet/Links",
-                                    f"{WINGET}/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe"])
-def test_acha_o_uv_instalado_em_outra_conta_ou_para_todos(tmp_path, folder):
-    find = "$env:Path = ''; $env:SystemDrive = '%s'; Find-Uv"
-    assert powershell(find % tmp_path) == ""
-    uv = write(tmp_path / folder / "uv.exe")
-    assert Path(powershell(find % tmp_path)) == uv
+        def log_message(self, *_: object) -> None: ...
+
+    with zipfile.ZipFile(tmp_path / "uv-novo.zip", "w") as file:
+        file.writestr("uv.exe", "o programa")
+    right = hashlib.sha256((tmp_path / "uv-novo.zip").read_bytes()).hexdigest()
+    folder = tmp_path / "raiz" / "uv"
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(GitHub, directory=str(tmp_path))) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        get = f"$UvUrl = 'http://127.0.0.1:{server.server_port}/%s'; $UvHash = '%s'; try {{ Get-Uv '{folder}' }} catch {{ $_.Exception.Message }}"
+        assert "não veio como deveria" in powershell(get % ("uv-novo.zip", "0" * 64))
+        assert "Não consegui baixar o uv.zip" in powershell(get % ("nao-existe.zip", right)) and not list(folder.iterdir())
+        for _ in range(2):  # na segunda vez, usa o que já baixou
+            assert Path(powershell(get % ("uv-novo.zip", right))) == folder / "uv.exe"
+            assert (folder / "uv.exe").read_text() == "o programa"
+        assert GitHub.downloads == 3
+        server.shutdown()
 
 
 # ------------------------------------------------------------------ atualização que falha
@@ -144,7 +164,7 @@ function Test-Admin {{ $true }}
 function Protect-Item {{}}
 function Assert-PortFree {{}}
 function Install-WinSW {{}}
-function Find-Uv {{ "$Here\\uv.cmd" }}
+function Get-Uv {{ "$Here\\uv.cmd" }}
 function Get-InstalledRoot {{ "$Here\\raiz" }}
 function Get-Service {{ [CmdletBinding()] param($Name)
     New-Object PSObject -Property @{{ Status = (Get-Content "$Here\\servico.txt") }} | Add-Member ScriptMethod WaitForStatus {{}} -PassThru }}
@@ -276,25 +296,6 @@ def test_se_nem_a_volta_da_certo_diz_onde_esta_guardado(installed, tmp_path):
     assert "disco cheio" in out and f"em {saved}. Não apague" in out and "no ar" not in out.partition("disco cheio")[2]
     assert (saved / "data" / "obs_agente.db").read_text() == "banco com os dados" and (saved / "app" / "versao.txt").is_file()
     assert re.fullmatch(r"anterior-\d{8}_\d{6}", saved.name)
-
-
-@pytest.mark.parametrize("answer", ["$true", "$false"])
-def test_sem_o_uv_oferece_instalar(tmp_path, answer):
-    """Só com o sim da pessoa. Sem ele, diz o comando e não muda nada no PC."""
-    program(tmp_path / "OBS_MCP-main", tmp_path, "2")
-    with (tmp_path / "OBS_MCP-main" / "scripts" / "comum.ps1").open("a", encoding="utf-8") as shared:
-        shared.write(f"""
-            function Find-Uv {{ if (Test-Path "$Here\\uv.cmd") {{ "$Here\\uv.cmd" }} }}
-            function winget.exe {{ Write-Host "winget $args"; Set-Content "$Here\\uv.cmd" "@exit /b 1" }}
-            function Confirm-Yes([string]$Question, [bool]$Default) {{ Write-Host $Question; {answer} }}""")
-    write(tmp_path / "servico.txt", "Stopped")
-    shutil.copy(REPO_DIR / ".env.example", tmp_path / "OBS_MCP-main")
-    out = run_script(tmp_path / "OBS_MCP-main" / "scripts" / "instalar.ps1", f"-Raiz '{tmp_path / 'raiz'}'", failing="dependencias")
-    assert "Instalar o uv agora" in out
-    if answer == "$true":
-        assert "winget install --id=astral-sh.uv -e --source winget" in out and "Não consegui instalar as dependências" in out
-    else:
-        assert "Falta o programa 'uv'" in out and out.count("winget install") == 1 and not (tmp_path / "raiz").exists()
 
 
 def test_primeira_instalacao_que_falha_nao_promete_volta(tmp_path):
