@@ -27,8 +27,9 @@ Você precisa de Windows 10 ou 11 (64 bits), OBS 32 ou mais novo e internet. Lev
    **Habilitar autenticação** marcado e clique em **OK**. É por essa porta que o sistema conversa com o OBS.
 2. **Baixe o sistema.** No alto desta página, clique no botão verde **Code** e em **Download ZIP**. Na pasta Downloads, clique
    com o botão direito no arquivo e escolha **Extrair Tudo**.
-3. Na pasta extraída, abra **scripts**, clique com o botão direito em **instalar.ps1** e escolha **Executar com o
-   PowerShell** (no Windows 11 pode estar dentro de **Mostrar mais opções**). Aceite o pedido de administrador.
+3. Na pasta extraída, dê dois cliques em **INSTALAR** e aceite o pedido de administrador. Se antes aparecer o aviso "O Windows
+   protegeu o computador", clique em **Mais informações** e em **Executar assim mesmo**: ele avisa de todo arquivo baixado que
+   não conhece.
 4. Responda ao que ele perguntar:
    - se pode instalar o **uv**, o programa livre que baixa o resto, quando ele ainda não está no PC: Enter = sim;
    - um usuário e uma senha para o painel (nada aparece na tela enquanto você digita a senha: é assim mesmo);
@@ -134,8 +135,8 @@ perdendo quadros?"*, *"Cadastra a Padaria Exemplo com o telefone tal"*, *"Bloque
 
 ## Abrir no celular e fora da rádio
 
-**Na mesma rede da rádio.** Rode o `instalar.ps1` de novo (ele fica em `D:\OBS-AGENTE\app\scripts`) e responda **s** quando
-ele perguntar sobre outros aparelhos da rede. No fim ele mostra o endereço para digitar no celular. Aqui a conexão não é
+**Na mesma rede da rádio.** Dê dois cliques em **INSTALAR**, na pasta `D:\OBS-AGENTE\app`, e responda **s** quando ele
+perguntar sobre outros aparelhos da rede. No fim ele mostra o endereço para digitar no celular. Aqui a conexão não é
 criptografada: use só numa rede de confiança, nunca na do público.
 
 **De qualquer lugar.** Use um túnel, que dá ao painel um endereço https sem abrir porta no roteador. O
@@ -151,10 +152,10 @@ Nunca abra no roteador a porta do painel nem a do OBS.
 
 ## Atualizar
 
-Com o botão direito em `D:\OBS-AGENTE\app\scripts\atualizar.ps1`, escolha **Executar com o PowerShell**. Ele baixa a versão
-nova, guarda a que está instalada e troca o programa. Se algo falhar no meio, a versão de antes volta sozinha, com os mesmos
-dados, e a mensagem em vermelho diz o motivo: resolva e rode de novo. A transmissão não para, porque quem transmite é o OBS,
-mas o automático fica cerca de um minuto fora. Se ele estiver em uso, o script pergunta antes.
+Dê dois cliques em **ATUALIZAR**, na pasta `D:\OBS-AGENTE\app`. Ele baixa a versão nova, guarda a que está instalada e troca o
+programa. Se algo falhar no meio, a versão de antes volta sozinha, com os mesmos dados, e a mensagem em vermelho diz o motivo:
+resolva e abra de novo. A transmissão não para, porque quem transmite é o OBS, mas o automático fica cerca de um minuto fora.
+Se ele estiver em uso, o script pergunta antes.
 
 ## Cópia de segurança
 
@@ -164,9 +165,9 @@ dias.
 **Faça isto hoje:** em **Sistema → Cópia de segurança**, escolha uma segunda pasta **em outro disco** (um HD externo sempre
 ligado ou uma pasta sincronizada com a nuvem). Sem ela, se o disco do PC queimar, as cópias vão junto.
 
-**Para trazer de volta:** instale o sistema no PC novo, ligue nele o disco da cópia e rode `restaurar.ps1`, na mesma pasta dos
-outros scripts. Ele acha as cópias e pergunta qual usar. Se a sua não aparecer na lista, escolha **Está em outra pasta** e cole
-o endereço dela.
+**Para trazer de volta:** instale o sistema no PC novo, ligue nele o disco da cópia e dê dois cliques em **RESTAURAR**, na pasta
+`D:\OBS-AGENTE\app`. Ele acha as cópias e pergunta qual usar. Se a sua não aparecer na lista, escolha **Está em outra pasta** e
+cole o endereço dela.
 
 As cenas do OBS não entram nessa cópia. No OBS, use **Coleção de cenas → Exportar coleção de cenas** e guarde o
 arquivo junto.
@@ -175,7 +176,9 @@ arquivo junto.
 
 | O que você vê | O que fazer |
 |---|---|
-| "Falta o programa 'uv'" | Aperte a tecla Windows, digite `powershell`, abra, cole `winget install --id=astral-sh.uv -e`, aperte Enter e rode o `instalar.ps1` de novo. |
+| "Falta o programa 'uv'" | Aperte a tecla Windows, digite `powershell`, abra, cole `winget install --id=astral-sh.uv -e`, aperte Enter e abra o **INSTALAR** de novo. |
+| O arquivo abre no Bloco de Notas, ou a janela abre e fecha sem fazer nada | Você está na pasta `scripts`. Volte uma pasta e use os arquivos de dois cliques: **INSTALAR**, **ATUALIZAR**, **RESTAURAR** e **DESINSTALAR**. |
+| No acesso remoto, a tela fica preta na hora de instalar | É o Windows pedindo a permissão de administrador. Alguém precisa clicar em **Sim** no próprio PC. |
 | "A senha do OBS não confere" | Em **Sistema**, clique em **Ler a porta e a senha do OBS deste PC**. |
 | "Sem conexão com o OBS" | Abra o OBS. Se ele já está aberto, confira se **Ativar servidor WebSocket** está marcado. |
 | O OBS abriu em modo de segurança | Nesse modo o servidor WebSocket não liga. Feche o OBS e abra normalmente. |
@@ -198,7 +201,7 @@ $env:OBS_AGENTE_ENV_FILE = "D:\OBS-AGENTE\.env"
 ```
 
 Para parar o sistema até o PC reiniciar, sem mexer no OBS, use `Stop-Service obs-agente` nessa mesma janela. Para tirar do PC,
-rode `desinstalar.ps1`; os dados ficam.
+dê dois cliques em **DESINSTALAR**, na pasta `D:\OBS-AGENTE\app`; os dados ficam.
 
 ## Segurança
 

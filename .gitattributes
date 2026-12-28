@@ -1,0 +1,2 @@
+# O Windows precisa destes com o fim de linha dele (CRLF), inclusive no ZIP do GitHub: o git guarda como estão.
+*.bat -text

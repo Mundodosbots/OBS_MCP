@@ -32,12 +32,15 @@ function Test-Admin {
 function Restart-AsAdmin([string]$Script, [Collections.IDictionary]$Parameters) {
     # Abre o mesmo script em outra janela, com a permissão. O -Janela faz ela esperar um Enter antes de fechar.
     $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$Script`"", "-Janela")
-    foreach ($item in $Parameters.GetEnumerator()) {
+    foreach ($item in $Parameters.GetEnumerator() | Where-Object { $_.Key -ne "Janela" }) {
         if ($item.Value -isnot [switch]) { $arguments += "-$($item.Key)", "`"$("$($item.Value)".TrimEnd('\'))`"" }
         elseif ($item.Value) { $arguments += "-$($item.Key)" }
     }
     try { Start-Process powershell.exe -Verb RunAs -ArgumentList $arguments }
-    catch { Write-Host "Sem a permissão de administrador não dá para continuar." -ForegroundColor Red }
+    catch {
+        Write-Host "Sem a permissão de administrador não dá para continuar." -ForegroundColor Red
+        exit 1
+    }
 }
 
 # ------------------------------------------------------------------ onde fica
@@ -66,7 +69,9 @@ function Find-Uv {
     # Aberto como administrador, o PowerShell pode não enxergar o que foi instalado na conta de quem usa o PC.
     $command = Get-Command uv.exe -ErrorAction SilentlyContinue
     if ($command) { return $command.Source }
-    $places = "Users\*\AppData\Local\Microsoft\WinGet\Links\uv.exe", "Users\*\.local\bin\uv.exe", "Program Files\WinGet\Links\uv.exe"
+    # O winget só cria o atalho em Links quando é administrador. Sem isso, o programa fica só em Packages.
+    $places = "Users\*\AppData\Local\Microsoft\WinGet\Links\uv.exe", "Users\*\.local\bin\uv.exe", "Program Files\WinGet\Links\uv.exe",
+        "Users\*\AppData\Local\Microsoft\WinGet\Packages\astral-sh.uv_*\uv.exe", "Program Files\WinGet\Packages\astral-sh.uv_*\uv.exe"
     $found = $places | ForEach-Object { Get-ChildItem "$env:SystemDrive\$_" -ErrorAction SilentlyContinue } | Select-Object -First 1
     if ($found) { return $found.FullName }
 }
@@ -79,16 +84,16 @@ function Copy-Folder([string]$From, [string]$To, [string[]]$Except = @()) {
 
 function Copy-Program([string]$Source, [string]$App) {
     # Sem mexer no Python que já está instalado lá dentro.
-    if (Test-Path "$App\.git") { throw "A instalação em $App veio do git. Para atualizar, rode $App\scripts\atualizar.ps1." }
+    if (Test-Path "$App\.git") { throw "A instalação em $App veio do git. Para atualizar, abra o ATUALIZAR dessa pasta." }
     Copy-Folder $Source $App @("/XF", ".env", "/XD", ".git", ".venv", ".pytest_cache", "__pycache__", "data", "media", "python", "servico")
-    Get-ChildItem $App\scripts | Unblock-File  # tira a marca de "veio da internet"
+    Get-ChildItem "$App\scripts\*", "$App\*.bat" | Unblock-File  # tira a marca de "veio da internet"
 }
 
 function Assert-PortFree([int]$Port) {
     $busy = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $busy) { return }
     $program = (Get-Process -Id $busy.OwningProcess -ErrorAction SilentlyContinue).ProcessName
-    throw "A porta $Port já está sendo usada por outro programa ($program). Rode de novo com outro número, assim: instalar.ps1 -Porta 8771"
+    throw "A porta $Port já está sendo usada por outro programa ($program). Rode de novo com outro número, assim: INSTALAR.bat -Porta 8771"
 }
 
 # ------------------------------------------------------------------ permissões

@@ -15,6 +15,7 @@ import pytest
 
 from app import backup, settings_store
 from app.backup import BackupError, BackupService, FolderStatus
+from app.config import REPO_DIR
 from app.db.migrate import needs_upgrade
 from app.db.models import Art, Sponsor
 from app.db.session import db_session, get_engine, init_engine
@@ -119,7 +120,7 @@ async def test_banco_e_midias_entram_nas_duas_pastas(env, tmp_path, monkeypatch)
         assert (root / "midia" / "artes" / "natal-1-abc.png").read_bytes() == b"arte"
         [copy] = backup.database_copies(root)
         assert query(copy, "SELECT name FROM sponsors") == [("Mercado Exemplo",)]
-        assert "restaurar" in (root / "LEIA-ME.txt").read_text(encoding="utf-8-sig")
+        assert f"{REPO_DIR}, dê dois cliques em RESTAURAR" in (root / "LEIA-ME.txt").read_text(encoding="utf-8-sig")
 
 
 async def test_segunda_pasta_escolhida_com_a_copia_andando_entra_nela(env, tmp_path, monkeypatch):

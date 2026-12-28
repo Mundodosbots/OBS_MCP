@@ -3,9 +3,9 @@
   Traz de volta os dados do OBS Agente (usuários, patrocinadores, artes, configurações, histórico) de uma cópia de segurança.
 
 .DESCRIPTION
-  Botão direito neste arquivo > "Executar com o PowerShell". Num PC novo, rode antes o instalar.ps1 e ligue no PC o disco ou
-  pendrive da cópia. O script para o sistema, acha as cópias (ou você cola o endereço da pasta), pergunta qual usar, troca os
-  dados e liga de novo. Os dados que estavam em uso não são apagados: ficam guardados ao lado.
+  Dois cliques em RESTAURAR.bat, na pasta de cima. Num PC novo, use antes o INSTALAR e ligue no PC o disco ou pendrive da
+  cópia. O script para o sistema, acha as cópias (ou você cola o endereço da pasta), pergunta qual usar, troca os dados e
+  liga de novo. Os dados que estavam em uso não são apagados: ficam guardados ao lado.
 #>
 [CmdletBinding()]
 param(
@@ -19,7 +19,7 @@ $failed, $stopped = $false, $false
 Push-Location
 try {
     $Raiz = Get-InstalledRoot
-    if (-not $Raiz) { throw "O OBS Agente não está instalado neste PC. Rode antes o instalar.ps1." }
+    if (-not $Raiz) { throw "O OBS Agente não está instalado neste PC. Use antes o INSTALAR." }
     Set-Location "$Raiz\app"
     $Python = "$Raiz\app\.venv\Scripts\python.exe"
     Stop-Agent

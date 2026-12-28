@@ -39,6 +39,16 @@ def write(path: Path, text: str = "x") -> Path:
     return path
 
 
+def mark(path: Path) -> Path:
+    """Onde o Windows anota de onde veio o arquivo."""
+    return Path(f"{path}:Zone.Identifier")
+
+
+def from_internet(path: Path) -> Path:
+    mark(path).write_text("[ZoneTransfer]\nZoneId=3\n")
+    return path
+
+
 def test_scripts_sem_erro_de_escrita():
     files = list(SCRIPTS.glob("*.ps1"))
     assert len(files) == 5
@@ -61,13 +71,17 @@ def test_env_da_primeira_instalacao(tmp_path):
 
 def test_copia_do_programa(tmp_path):
     source, app = tmp_path / "OBS_MCP-main", tmp_path / "raiz" / "app"
-    for name in ("app/main.py", "scripts/instalar.ps1", ".env.example", ".env", ".venv/novo.txt", ".git/config", "data/x.db"):
-        write(source / name, "novo")
+    for name in ("app/main.py", "scripts/instalar.ps1", "INSTALAR.bat", ".env.example", ".env", ".venv/novo.txt", ".git/config",
+                 "data/x.db"):
+        from_internet(write(source / name, "novo"))
     for name in ("app/main.py", "app/que_nao_existe_mais.py", ".venv/python.exe"):
         write(app / name, "antigo")
     powershell(f"Copy-Program '{source}' '{app}'")
     files = {p.relative_to(app).as_posix(): p.read_text() for p in app.rglob("*") if p.is_file()}
-    assert files == {"app/main.py": "novo", "scripts/instalar.ps1": "novo", ".env.example": "novo", ".venv/python.exe": "antigo"}
+    assert files == {"app/main.py": "novo", "scripts/instalar.ps1": "novo", "INSTALAR.bat": "novo", ".env.example": "novo",
+                     ".venv/python.exe": "antigo"}
+    for name in ("scripts/instalar.ps1", "INSTALAR.bat"):  # com a marca, o Windows avisaria a cada vez
+        assert not mark(app / name).exists()
     write(app / ".git" / "config")
     assert "veio do git" in powershell(f"try {{ Copy-Program '{source}' '{app}' }} catch {{ $_.Exception.Message }}")
 
@@ -109,7 +123,11 @@ def test_servico(tmp_path):
     assert int(powershell("$DefaultPort")) == Settings.model_fields["port"].default
 
 
-@pytest.mark.parametrize("folder", ["Users/joana/AppData/Local/Microsoft/WinGet/Links", "Program Files/WinGet/Links"])
+WINGET = "Users/joana/AppData/Local/Microsoft/WinGet"
+
+
+@pytest.mark.parametrize("folder", [f"{WINGET}/Links", "Program Files/WinGet/Links",
+                                    f"{WINGET}/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe"])
 def test_acha_o_uv_instalado_em_outra_conta_ou_para_todos(tmp_path, folder):
     find = "$env:Path = ''; $env:SystemDrive = '%s'; Find-Uv"
     assert powershell(find % tmp_path) == ""
@@ -287,3 +305,79 @@ def test_primeira_instalacao_que_falha_nao_promete_volta(tmp_path):
     out = run_script(tmp_path / "OBS_MCP-main" / "scripts" / "instalar.ps1", f"-Raiz '{tmp_path / 'raiz'}' -SemPerguntas",
                      failing="dependencias")
     assert "Não deu certo" in out and "volt" not in out.partition("Não deu certo")[2]
+
+
+# ------------------------------------------------------------------ dois cliques
+# De fábrica, o Windows não roda scripts. No 11 mais novo, nem pelo "Executar com o PowerShell" do botão direito.
+BLOCKED = {**os.environ, "PSExecutionPolicyPreference": "Restricted", "FALHA": "nenhuma"}
+SHOW = 'param([int]$Porta, [switch]$Janela)\n"$(Get-ExecutionPolicy) $Porta $Janela"\n'
+
+
+def double_click(file: Path, args: str = "", encoding: str = "oem") -> subprocess.CompletedProcess[str]:
+    return subprocess.run(f'cmd.exe /d /c ""{file}" {args}"', capture_output=True, encoding=encoding, timeout=60,
+                          stdin=subprocess.DEVNULL, env=BLOCKED, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+@pytest.fixture
+def extracted(tmp_path) -> Path:
+    """O ZIP do GitHub extraído, com um instalar.ps1 que só mostra como foi chamado."""
+    folder = tmp_path / "Rádio & cia (1)" / "OBS_MCP-main"
+    from_internet(write(folder / "scripts" / "instalar.ps1", SHOW))
+    from_internet(Path(shutil.copy(REPO_DIR / "INSTALAR.bat", folder)))
+    return folder
+
+
+def test_um_arquivo_de_dois_cliques_para_cada_script():
+    files = {path.stem: path.read_bytes() for path in REPO_DIR.glob("*.bat")}
+    assert {name.lower() for name in files} == {path.stem for path in SCRIPTS.glob("*.ps1")} - {"comum"}
+    assert len(set(files.values())) == 1  # cada um abre o script que tem o nome dele
+    assert files["INSTALAR"].count(b"\n") == files["INSTALAR"].count(b"\r\n")  # sem isso, o Windows se perde nos desvios
+    assert "*.bat -text" in (REPO_DIR / ".gitattributes").read_text().splitlines()  # e o ZIP do GitHub também vai assim
+
+
+def test_dois_cliques_funcionam_onde_o_windows_bloqueia_scripts(extracted):
+    direct = subprocess.run(["powershell.exe", "-File", extracted / "scripts" / "instalar.ps1"], capture_output=True, timeout=60,
+                            env=BLOCKED)
+    assert direct.returncode != 0 and not direct.stdout  # o PC do teste bloqueia mesmo
+    done = double_click(extracted / "INSTALAR.bat", "-Porta 8771")
+    assert (done.returncode, done.stdout.split()) == (0, ["Bypass", "8771", "True"]), done.stdout + done.stderr
+
+
+def test_aberto_de_dentro_do_zip_diz_para_extrair(tmp_path):
+    shutil.copy(REPO_DIR / "INSTALAR.bat", tmp_path)  # o Windows tira do ZIP só o arquivo clicado
+    done = double_click(tmp_path / "INSTALAR.bat", encoding="utf-8")
+    assert done.returncode == 1 and "botão direito" in done.stdout and "Extrair Tudo" in done.stdout and not done.stderr
+
+
+def test_a_atualizacao_troca_o_arquivo_que_esta_rodando(extracted):
+    """O Windows lê o .bat do disco enquanto ele roda: a versão nova não pode entrar no meio da antiga."""
+    file = extracted / "INSTALAR.bat"
+    write(extracted / "scripts" / "instalar.ps1",
+          "param([switch]$Janela)\nSet-Content \"$PSScriptRoot\\..\\INSTALAR.bat\" (('echo SOBRA' + [char]10) * 400)\n")
+    done = double_click(file)
+    assert file.read_bytes().startswith(b"echo SOBRA") and done.returncode == 0 and not done.stdout.strip(), done.stdout
+
+
+@pytest.mark.parametrize("answer", ["sim", "não"])
+def test_pede_a_permissao_de_administrador(extracted, tmp_path, answer):
+    program(extracted, tmp_path, "2")
+    with (extracted / "scripts" / "comum.ps1").open("a", encoding="utf-8") as shared:
+        shared.write(f"""
+            function Test-Admin {{ $false }}
+            function Start-Process {{ param($File, $Verb, $ArgumentList)
+                if ("{answer}" -eq "não") {{ throw "cancelado" }}
+                Set-Content "$Here\\pedido.txt" (@($File, $Verb) + $ArgumentList) }}""")
+    done = double_click(extracted / "INSTALAR.bat", "-Porta 8771")
+    if answer == "sim":
+        file, verb, *args = (tmp_path / "pedido.txt").read_text().splitlines()
+        assert (done.returncode, file, verb, args.count("-Janela")) == (0, "powershell.exe", "RunAs", 1)
+        assert args[args.index("-Porta") + 1] == '"8771"'
+    else:  # a janela não some antes de a pessoa ler o motivo
+        assert done.returncode == 1 and "Sem a permissão de administrador" in done.stdout
+
+
+def test_a_instalacao_inteira_com_dois_cliques(installed, extracted, tmp_path):
+    program(extracted, tmp_path, "2")
+    done = double_click(extracted / "INSTALAR.bat", f'-Raiz "{installed}" -SemPerguntas')
+    assert done.returncode == 0 and "No ar: versão 2" in done.stdout and not done.stderr, done.stdout + done.stderr
+    assert (installed / "app" / "INSTALAR.bat").is_file()

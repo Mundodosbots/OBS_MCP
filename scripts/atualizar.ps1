@@ -3,9 +3,9 @@
   Baixa a versão mais nova do OBS Agente e atualiza a instalação deste PC. Nada do que foi configurado se perde.
 
 .DESCRIPTION
-  Botão direito neste arquivo > "Executar com o PowerShell". A live não para: quem transmite é o OBS. O sistema fica cerca
-  de um minuto fora, e por isso o script pergunta antes se o modo automático estiver ligado. Se algo falhar no meio, a
-  versão que estava instalada volta, com os mesmos dados.
+  Dois cliques em ATUALIZAR.bat, na pasta de cima. A live não para: quem transmite é o OBS. O sistema fica cerca de um
+  minuto fora, e por isso o script pergunta antes se o modo automático estiver ligado. Se algo falhar no meio, a versão que
+  estava instalada volta, com os mesmos dados.
 
 .PARAMETER Forcar
   Atualiza sem perguntar.
@@ -23,7 +23,7 @@ $ZipUrl = "https://github.com/Mundodosbots/OBS_MCP/archive/refs/heads/main.zip"
 $failed, $stopped, $saved = $false, $false, ""
 try {
     $Raiz = Get-InstalledRoot
-    if (-not $Raiz) { throw "O OBS Agente não está instalado neste PC. Use o instalar.ps1." }
+    if (-not $Raiz) { throw "O OBS Agente não está instalado neste PC. Use o INSTALAR." }
     $App, $Zip, $Folder = "$Raiz\app", "$Raiz\atualizacao.zip", "$Raiz\atualizacao"
 
     $health = Get-Health (Get-EnvValue "$Raiz\.env" "PORT")

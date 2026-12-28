@@ -3,7 +3,7 @@
   Instala o OBS Agente neste PC (o mesmo do OBS), ou atualiza o que já está instalado. Pode rodar de novo sem medo.
 
 .DESCRIPTION
-  Botão direito neste arquivo > "Executar com o PowerShell". Ele pede a permissão de administrador sozinho.
+  Dois cliques em INSTALAR.bat, na pasta de cima. Ele pede a permissão de administrador sozinho.
 
   1. cria as pastas, com leitura para todos e mudança só para administradores (a dos dados, nem leitura); se já há uma
      versão instalada, guarda ela inteira, com o banco, e devolve tudo se algum passo daqui para a frente falhar;
@@ -42,7 +42,7 @@ param(
 )
 
 if (-not (Test-Path "$PSScriptRoot\comum.ps1")) {
-    Read-Host "Extraia o arquivo ZIP inteiro para uma pasta e rode o instalar.ps1 de dentro dela. Aperte Enter para fechar"
+    Read-Host "Extraia o arquivo ZIP inteiro para uma pasta e abra o INSTALAR de dentro dela. Aperte Enter para fechar"
     exit 1
 }
 . (Join-Path $PSScriptRoot "comum.ps1")
@@ -69,7 +69,7 @@ try {
         }
     }
     if (-not $Uv) {
-        throw "Falta o programa 'uv'. Abra o Terminal do Windows, cole este comando, aperte Enter e rode este script de novo:`n`n    winget install --id=astral-sh.uv -e`n"
+        throw "Falta o programa 'uv'. Abra o Terminal do Windows, cole este comando, aperte Enter e abra o INSTALAR de novo:`n`n    winget install --id=astral-sh.uv -e`n"
     }
 
     Write-Step "Pastas e programa"
@@ -103,7 +103,7 @@ try {
     if (-not $SemPerguntas) {
         Write-Step "Usuário do painel"
         & $Python -m app criar-superadmin --se-nao-existir
-        if ($LASTEXITCODE -ne 0) { throw "O usuário do painel não foi criado. Rode este script de novo." }
+        if ($LASTEXITCODE -ne 0) { throw "O usuário do painel não foi criado. Abra o INSTALAR de novo." }
     }
     if ($null -eq $service -and -not $SemPerguntas) {
         Write-Step "Conexão com o OBS"

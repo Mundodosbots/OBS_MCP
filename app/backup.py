@@ -403,11 +403,10 @@ CÓPIA DE SEGURANÇA DO OBS AGENTE (Rádio 93 FM / Hits Prime)
 COMO TRAZER O SISTEMA DE VOLTA
 
 1. Em um PC novo, instale o sistema primeiro (siga o README, "Instalar no PC do OBS") e ligue nele o disco desta cópia.
-2. Na pasta {app}\\scripts, clique com o botão direito em restaurar.ps1 e escolha
-   "Executar com o PowerShell". Ele acha as cópias, pergunta de qual pasta e de qual dia, e faz o resto.
+2. Na pasta {app}, dê dois cliques em RESTAURAR. Ele acha as cópias, pergunta de qual pasta e de qual dia, e faz o resto.
 
 NÃO ESTÃO AQUI:
-  - a senha do OBS: o restaurar.ps1 oferece ler de novo a do OBS do PC;
+  - a senha do OBS: o RESTAURAR oferece ler de novo a do OBS do PC;
   - o arquivo .env (endereço público, porta) e a chave secreta: o instalador cria de novo;
   - as cenas do OBS: no OBS, use o menu Coleção de cenas > Exportar coleção de cenas e guarde o arquivo junto
     desta pasta.

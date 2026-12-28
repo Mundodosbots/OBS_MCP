@@ -3,7 +3,7 @@
   Tira o OBS Agente do Windows: o serviço, a regra do firewall e o atalho. Os dados e as mídias ficam.
 
 .DESCRIPTION
-  Botão direito neste arquivo > "Executar com o PowerShell". As cenas criadas no OBS também ficam: apague por lá, se quiser.
+  Dois cliques em DESINSTALAR.bat, na pasta de cima. As cenas criadas no OBS também ficam: apague por lá, se quiser.
 #>
 [CmdletBinding()]
 param(
