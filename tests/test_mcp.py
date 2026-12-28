@@ -146,6 +146,28 @@ def test_se_o_obs_mudou_depois_da_pergunta_pergunta_de_novo(agent):
     assert not done.get("isError") and "BANNER B" not in {s.name for s in agent.sim.scenes.values()}
 
 
+@pytest.mark.parametrize("tool", ["remover_cena", "remover_fonte"])
+def test_o_sim_apaga_so_o_que_a_pergunta_citou(agent, tool):
+    """Entre o sim ser aceito e o OBS receber o pedido, "banner" passa a ser outra coisa."""
+    sim, store = agent.sim, agent.services.confirmations
+    args = {tool.removeprefix("remover_"): "banner"}
+    things = sim.scenes if tool == "remover_cena" else sim.inputs
+    add = sim.add_scene if tool == "remover_cena" else lambda name: sim.add_input(name, "image_source")
+    first, consume = add("BANNER A"), store.consume
+    assert "BANNER A" in call(agent, agent.token, tool, args)["structuredContent"]["pergunta"]
+
+    def changes_right_then(*args_: object) -> bool:
+        accepted = consume(*args_)
+        del things[first.uuid]
+        add("BANNER B")
+        return accepted
+
+    store.consume = changes_right_then
+    done = call(agent, agent.token, tool, args | {"confirmado": True})
+    assert done["isError"] is True and "Não existe" in text_of(done)
+    assert "BANNER B" in {thing.name for thing in things.values()}
+
+
 def test_pergunta_do_pedido_avancado_traz_nomes(agent):
     """Identificadores do OBS não dizem nada a quem vai responder sim ou não."""
     camera = agent.sim.scene("CAM FRENTE")

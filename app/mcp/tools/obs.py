@@ -305,14 +305,15 @@ class RemoverCena(Cena):
 
 async def _confirm_remove_scene(ctx: ToolCtx, args: RemoverCena) -> tuple[str, str]:
     scene = await control.removable_scene(ctx.services, args.cena)
+    ctx.target = scene.uuid
     return ask(f"APAGAR a cena '{scene.name}' do OBS (não dá para desfazer)")
 
 
 @tool("remover_cena", title="Remover cena", permission="cenas_fontes", model=RemoverCena, high_impact=True,
       confirm=_confirm_remove_scene,
       description="Apaga uma cena do OBS. Recusa a que está no ar, as câmeras e as cenas do sistema." + ASK_FIRST)
-async def remover_cena(ctx: ToolCtx, args: RemoverCena) -> str:
-    return await control.remove_scene(ctx.services, args.cena)
+async def remover_cena(ctx: ToolCtx, _args: RemoverCena) -> str:
+    return await control.remove_scene(ctx.services, ctx.target)
 
 
 class RemoverFonte(BaseModel):
@@ -322,6 +323,7 @@ class RemoverFonte(BaseModel):
 
 async def _confirm_remove_source(ctx: ToolCtx, args: RemoverFonte) -> tuple[str, str]:
     source = await control.removable_source(ctx.services, args.fonte)
+    ctx.target = source.uuid
     return ask(f"APAGAR a fonte '{source.name}' de todas as cenas do OBS (não dá para desfazer)")
 
 
@@ -329,8 +331,8 @@ async def _confirm_remove_source(ctx: ToolCtx, args: RemoverFonte) -> tuple[str,
       confirm=_confirm_remove_source,
       description="Apaga uma fonte de todas as cenas do OBS. Recusa a que está no ar, o som global e as do sistema. Para "
                   "só esconder, use mostrar_fonte." + ASK_FIRST)
-async def remover_fonte(ctx: ToolCtx, args: RemoverFonte) -> str:
-    return await control.remove_source(ctx.services, args.fonte)
+async def remover_fonte(ctx: ToolCtx, _args: RemoverFonte) -> str:
+    return await control.remove_source(ctx.services, ctx.target)
 
 
 # ----------------------------------------------------------- pedido avançado

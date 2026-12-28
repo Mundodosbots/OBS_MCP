@@ -17,6 +17,7 @@ class ToolCtx:
     services: Services
     principal: Principal
     source: str = "mcp"
+    target: str = ""  # uuid do que a pergunta citou: a ação mexe nele, mesmo que o nome já seja de outra coisa
 
 
 @dataclass
