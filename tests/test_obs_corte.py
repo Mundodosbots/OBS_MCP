@@ -6,10 +6,14 @@ import asyncio
 
 import pytest
 
+from app import settings_store
+from app.obs import scenes
+from app.obs import switcher as switcher_module
 from app.obs.client import ObsError
-from app.obs.switcher import DRY_CUT, Switcher
+from app.obs.gc import WIPE_EVENT, GcPublisher
+from app.obs.switcher import DRY_CUT, OperatorTookOver, Switcher
 from app.settings_store import TransitionConfig
-from tests.conftest import eventually
+from tests.conftest import choose_cameras, eventually
 
 FADE = TransitionConfig(tipo="fade", duracao_ms=80)
 
@@ -279,3 +283,83 @@ async def test_cortar_para_a_cena_que_ja_esta_no_ar(obs, sim):
     await switcher.cut(scene(obs, "CAM FRENTE"), FADE)
     assert len(sim.picture_log) == count
     assert_operator_setup(sim)
+
+
+# ----------------------------------------------------------------- vinheta
+WIPE = TransitionConfig(tipo="vinheta", duracao_ms=80)
+
+
+@pytest.fixture
+async def wiping(obs, sim, monkeypatch):
+    """O sistema com o GC nas câmeras. A vinheta cobre a tela em 0,1 s."""
+    monkeypatch.setattr(settings_store, "WIPE_COVERS_S", 0.1)
+    await _ready(obs)
+    choose_cameras()
+    await scenes.prepare(obs)
+    await obs.refresh()
+    await scenes.put_gc(obs, scene(obs, "CAM FRENTE"))
+    return Switcher(obs, GcPublisher(obs))
+
+
+def wipes(sim) -> list[str]:
+    return [event["event_data"].get("rotulo", "PAROU") for event in sim.vendor_events if event["event_name"] == WIPE_EVENT]
+
+
+async def test_vinheta_cobre_a_tela_antes_do_corte_seco(obs, sim, wiping):
+    sim.transition, sim.duration_ms = "Esmaecer", 700
+    seen = []
+    sim.once("SceneTransitionStarted", lambda: seen.append((wipes(sim), sim.transition)))
+    await wiping.cut(scene(obs, "NOTICIA AUTO"), WIPE, only_from=scene(obs, "CAM FRENTE"))
+    assert seen == [(["NOTÍCIA"], "Cortar")] and sim.on_screen == "NOTICIA AUTO"
+    await wiping.cut(scene(obs, "CAM FRENTE"), WIPE)
+    assert wipes(sim) == ["NOTÍCIA", ""] and sim.on_screen == "CAM FRENTE"
+    assert (sim.transition, sim.duration_ms) == ("Esmaecer", 700)
+
+
+@pytest.mark.parametrize("why", ["sem_gc_na_outra", "gc_escondido", "imagem_por_cima", "gc_com_defeito"])
+async def test_sem_poder_passar_a_vinheta_esmaece(obs, sim, simulator, wiping, why):
+    target, camera = "NOTICIA AUTO", sim.scene("CAM FRENTE")
+    if why == "sem_gc_na_outra":
+        target = "ARTE"
+    elif why == "gc_escondido":
+        camera.items[-1].enabled = False
+    elif why == "imagem_por_cima":
+        simulator.run(lambda: sim.add_input("Tela cheia", "image_source", camera))
+    else:
+        wiping.curtain.error = "a página não respondeu"
+    used = []
+    sim.once("SceneTransitionStarted", lambda: used.append((sim.transition, sim.duration_ms)))
+    await wiping.cut(scene(obs, target), WIPE)
+    assert used == [("Esmaecer", 80)] and wipes(sim) == [] and sim.on_screen == target
+    assert_operator_setup(sim)
+
+
+async def test_vinheta_que_falha_na_hora_vira_corte_seco(obs, sim, wiping):
+    sim.fail["CallVendorRequest"] = 600
+    await wiping.cut(scene(obs, "NOTICIA AUTO"), WIPE)
+    assert sim.on_screen == "NOTICIA AUTO"
+
+
+@pytest.mark.parametrize("studio", [False, True])
+async def test_desistir_no_meio_da_vinheta_nao_poe_a_cena_no_ar(obs, sim, wiping, monkeypatch, studio):
+    monkeypatch.setattr(settings_store, "WIPE_COVERS_S", 30)
+    monkeypatch.setattr(switcher_module, "SWAP_S", 30)  # nada saiu do ar: não pode esperar a troca do preview
+    sim.transition, sim.duration_ms, sim.studio = "Esmaecer", 700, studio
+    sim.preview = sim.scene("CAM LADO").uuid if studio else ""
+    await obs.refresh()
+    entering = asyncio.create_task(wiping.cut(scene(obs, "NOTICIA AUTO"), WIPE, give_back_preview=True))
+    await eventually(lambda: wipes(sim))
+    entering.cancel()
+    await asyncio.wait_for(wiping.idle(), 5)
+    assert wipes(sim) == ["NOTÍCIA", "PAROU"] and "NOTICIA AUTO" not in sim.picture_log
+    assert (sim.transition, sim.duration_ms) == ("Esmaecer", 700)
+    assert not studio or sim.preview == sim.scene("CAM LADO").uuid
+
+
+async def test_quem_corta_durante_a_vinheta_fica_com_a_cena_dele(obs, sim, simulator, wiping):
+    entering = asyncio.create_task(wiping.cut(scene(obs, "NOTICIA AUTO"), WIPE, only_from=scene(obs, "CAM FRENTE")))
+    await eventually(lambda: wipes(sim))
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    with pytest.raises(OperatorTookOver, match="CAM LADO"):
+        await entering
+    assert sim.on_screen == "CAM LADO"

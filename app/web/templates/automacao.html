@@ -118,6 +118,10 @@
       {{ ui.marcar('Se o feed não trouxer foto, buscar na página da notícia', 'buscar_imagem_na_pagina', cfg.buscar_imagem_na_pagina) }}
     </fieldset>
     <fieldset>
+      <legend>Sozinho</legend>
+      {{ ui.marcar('Montar e consertar as cenas do sistema no OBS e pôr o GC nas câmeras, sem ninguém clicar (com a transmissão no ar, espera ela parar)', 'montar_sozinho', cfg.montar_sozinho) }}
+    </fieldset>
+    <fieldset>
       <legend>Depois de uma interrupção</legend>
       {{ numero('Alguém trocou a cena no OBS: voltar sozinho depois de (minutos sem mexer; 0 = não voltar)', 'retomar_pausa_manual_min') }}
       {{ ui.marcar('O sistema ou o PC reiniciou: voltar a ligar sozinho', 'retomar_apos_reinicio', cfg.retomar_apos_reinicio) }}

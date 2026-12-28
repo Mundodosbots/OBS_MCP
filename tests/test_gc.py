@@ -12,8 +12,8 @@ from app import settings_store
 from app.db.models import NewsItem
 from app.db.session import db_session
 from app.obs import layouts, scenes
-from app.obs.gc import EVENT, GcPublisher
-from app.settings_store import AutomationConfig, GcConfig
+from app.obs.gc import EVENT, WIPE_EVENT, GcPublisher
+from app.settings_store import WIPE_COVERS_S, AutomationConfig, GcConfig
 from app.timeutil import now_utc
 from tests.conftest import eventually
 
@@ -87,6 +87,14 @@ def test_pagina_ouve_o_mesmo_aviso_e_nunca_interpreta_texto_como_html():
     assert f'addEventListener("{EVENT}"' in PAGE
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write", PAGE)
     assert "http://" not in PAGE and "https://" not in PAGE  # nada da internet: funciona sem rede
+
+
+def test_vinheta_cobre_a_tela_na_hora_do_corte():
+    assert f'addEventListener("{WIPE_EVENT}"' in PAGE
+    seconds = float(re.search(r"#train { animation: train ([\d.]+)s", PAGE).group(1))
+    covered, leaving = (int(n) / 100 * seconds for n in re.search(
+        r"@keyframes train {.*? (\d+)% { transform: translateX\(-40px\).*? (\d+)% { transform: translateX\(40px\)", PAGE).groups())
+    assert covered + 0.2 <= WIPE_COVERS_S <= leaving - 0.3  # folga para o aviso e para o corte atrasarem
 
 
 def test_pagina_nao_aparece_na_lista_de_layouts():

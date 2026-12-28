@@ -220,6 +220,7 @@ class Airing:
             return None
         back = camera or self._way_back(state, mark)
         await self.switcher.cut(back, DRY_CUT, give_back_preview=True)
+        await self.gc.stop_wipe()  # interrompida logo depois de entrar, a vinheta ainda cobriria a câmera
         return back
 
     async def _sure(self, mark: Mark) -> ObsState:

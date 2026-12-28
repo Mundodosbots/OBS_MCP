@@ -26,7 +26,7 @@ NUMBERS = ("bloco_minutos", "noticia_offset_min", "patrocinador_offset_min", "li
            "preparacao_s", "intervalo_minimo_entre_insercoes_s", "noticia_duracao_s", "patrocinador_imagem_duracao_s",
            "patrocinador_video_max_s", "coleta_intervalo_min", "titulo_max_caracteres", "noticia_janela_horas",
            "limpeza_midia_dias", "retomar_pausa_manual_min")
-SWITCHES = ("noticia_ativa", "patrocinador_ativo", "patrocinador_sem_som", "esconder_cartao", "buscar_imagem_na_pagina",
+SWITCHES = ("montar_sozinho", "noticia_ativa", "patrocinador_ativo", "patrocinador_sem_som", "esconder_cartao", "buscar_imagem_na_pagina",
             "retomar_apos_reinicio")
 TEXTS = ("noticia_chamada", "noticia_imagem_padrao", "feed_reserva", "feed_reserva_categoria")
 

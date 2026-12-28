@@ -133,6 +133,7 @@ def app_client(sim_env, env, no_internet):
     from app.services import get_services
 
     reset_all()
+    configure(montar_sozinho=False)  # o zelador tem os testes dele
     with TestClient(create_app(news_transport=no_internet)) as client:
         client.services = get_services()
         client.sim = sim_env.sim
@@ -157,7 +158,7 @@ async def services(sim_env, env, no_internet):
 
     choose_cameras()
     quick = {"tipo": "fade", "duracao_ms": 60}
-    configure(noticia_ativa=False, patrocinador_ativo=False, transicao_entrada=quick, transicao_saida=quick)
+    configure(montar_sozinho=False, noticia_ativa=False, patrocinador_ativo=False, transicao_entrada=quick, transicao_saida=quick)
     running = Services(env, news_transport=no_internet)
     await running.start()
     await eventually(lambda: running.obs.state.connected)

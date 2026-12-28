@@ -41,6 +41,17 @@ se cair. A pasta baixada pode ser apagada.
 
 ## Primeiros passos
 
+**Quase tudo se monta sozinho.** Alguns segundos depois de conectar no OBS, o sistema cria as cenas dele, põe o GC por cima
+das câmeras e mede o som. Para você ficam as câmeras (a imagem e o som delas), os patrocinadores e o botão **LIGAR**.
+
+- Num OBS novo, com uma cena só, ela vira a câmera. Coloque a sua câmera dentro dela. Se houver mais de uma cena, marque no
+  painel quais são câmeras.
+- Apagou sem querer uma cena do sistema? Ela volta. Pôs uma câmera que escondeu o GC? Ele volta para cima.
+- Tirou o GC de uma câmera de propósito? Ele não é colocado de novo.
+- Com a transmissão ou a gravação no ar, o sistema não monta nem conserta nada: espera ela parar.
+
+Para fazer tudo à mão, desmarque a opção em **Automação → Sozinho**.
+
 O **Início** do painel mostra uma lista do que falta, com o botão que resolve cada item. O quadro some quando está tudo pronto.
 
 | Item | O que é |
@@ -58,7 +69,7 @@ O **Início** do painel mostra uma lista do que falta, com o botão que resolve 
 | Faça | Tem que acontecer |
 |---|---|
 | Controle → clique em cada câmera | O OBS troca de cena e o letreiro continua andando. |
-| Notícias → **Exibir a próxima agora** | Entram a foto, o título e a janelinha. Depois de 20 segundos volta para a câmera. O som não falha. |
+| Notícias → **Exibir a próxima agora** | Passa a vinheta e entram a foto, o título e a janelinha da câmera (sem ela, se a câmera ainda não tem imagem). Depois de 20 segundos volta para a câmera. O som não falha. |
 | Patrocinadores → abra um → **Exibir agora** | O vídeo entra **sem som** (a rádio continua) e, no fim, volta para a câmera. |
 | Exiba de novo e clique em **PÂNICO** no meio | Volta na hora para a câmera padrão. |
 | Clique em **LIGAR** e troque de cena direto no OBS | O painel mostra "Pausado: alguém trocou a cena no OBS". |
@@ -87,6 +98,8 @@ Tudo isto se muda na tela **Automação**.
   recente.
 - Os patrocinadores se revezam: vai primeiro quem está há mais tempo sem aparecer. Um material com defeito não trava os
   outros: fica uma hora de lado e o painel avisa o motivo.
+- Na entrada e na volta passa uma **vinheta animada**, que cobre a tela na hora da troca. Se preferir, escolha **Esmaecer** ou
+  **Corte seco**. Quem desenha a vinheta é o GC: numa cena sem ele, a troca esmaece.
 - **O som da rádio não para.** No OBS, um microfone que está dentro de uma cena se cala quando outra cena entra. Por isso o
   sistema leva para a cena da notícia ou do patrocinador, escondidas, as mesmas fontes de som da câmera que está no ar.
 - O sistema devolve ao operador o que encontrou: a câmera, o preview do modo estúdio e a transição escolhida.
@@ -178,7 +191,7 @@ arquivo junto.
 | "O Controle de Aplicativo Inteligente bloqueou um arquivo" | Essa proteção do Windows 11 só aceita programa com assinatura digital ou que a Microsoft já conhece, e [não deixa liberar um só](https://support.microsoft.com/pt-br/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003). Este sistema não tem assinatura: para usar, é preciso desligar a proteção em **Segurança do Windows → Controle de aplicativos e do navegador**. O antivírus continua ligado, mas o Windows passa a só avisar sobre programas desconhecidos. Se ela for ligada de novo, o sistema pode parar. |
 | O arquivo abre no Bloco de Notas, ou a janela abre e fecha sem fazer nada | Você está na pasta `scripts`. Volte uma pasta e use os arquivos de dois cliques: **INSTALAR**, **ATUALIZAR**, **RESTAURAR** e **DESINSTALAR**. |
 | No acesso remoto, a tela fica preta na hora de instalar | É o Windows pedindo a permissão de administrador. Alguém precisa clicar em **Sim** no próprio PC. |
-| "A senha do OBS não confere" | Em **Sistema**, clique em **Ler a porta e a senha do OBS deste PC**. |
+| "A senha do OBS não confere" | O sistema relê a senha sozinho em alguns segundos. Se o aviso continuar, em **Sistema**, clique em **Ler a porta e a senha do OBS deste PC**. |
 | "Sem conexão com o OBS" | Abra o OBS. Se ele já está aberto, confira se **Ativar servidor WebSocket** está marcado. |
 | O OBS abriu em modo de segurança | Nesse modo o servidor WebSocket não liga. Feche o OBS e abra normalmente. |
 | "O OBS travou ao trocar de coleção de cenas" | É um defeito do próprio OBS: nos testes ele parou de responder em 4 de 146 trocas, e só fechar e abrir de novo resolve. Como isso derruba a live, **não troque de coleção de cenas com a live no ar**. |
@@ -186,7 +199,7 @@ arquivo junto.
 | O som ficou dobrado | A mesma fonte está em dois lugares: no OBS, tire a que está em **Configurações → Áudio** ou a que está dentro da cena. |
 | "A imagem no ar não acompanhou a troca de cena" | No OBS, em modo estúdio, clique na engrenagem ao lado das transições e desmarque **Duplicar fontes**. |
 | Depois de um corte rápido ficaram duas imagens misturadas, ou a imagem parou | É um defeito do próprio OBS em cena com transição só dela. Corte de novo para a câmera e, no OBS, com o botão direito na cena, deixe **Sobrepor transição** sem nenhuma escolhida. |
-| O letreiro não aparece numa câmera nova | GC → **Colocar o GC nas câmeras**. |
+| O letreiro não aparece numa câmera nova | Confira se ela está marcada como câmera. O sistema põe o GC nela quando a transmissão parar. Para pôr na hora: GC → **Colocar o GC nas câmeras**. |
 | Um patrocinador nunca entra | Abra o cadastro dele: a situação e o motivo aparecem ali. |
 | Esqueceu a senha do painel | Outro administrador troca em **Usuários**. Se não houver outro, use o comando abaixo. |
 | Outra coisa | O motivo costuma estar em **Início → Eventos recentes** ou no arquivo `D:\OBS-AGENTE\data\logs\app.log` (o Windows pede para confirmar antes de abrir a pasta). |
@@ -214,20 +227,22 @@ dê dois cliques em **DESINSTALAR**, na pasta `D:\OBS-AGENTE\app`; os dados fica
 
 ## O que foi testado e o que falta
 
-**Testado** com OBS 32.2.2 no Windows 11, com vídeos no lugar das câmeras e gravando a saída para medir: som contínuo durante as
-entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e desligado,
-operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado e aberto de novo, sistema parado
-e derrubado no meio de uma entrada. Além disso, mais de 600 testes automáticos rodam contra um OBS simulado, e a instalação, a
-atualização (também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o serviço do Windows, o
-firewall e as permissões de mentira.
+**Testado** com OBS 32.2.2 no Windows 11, com vídeos no lugar das câmeras e gravando a saída para medir: som contínuo
+durante as entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e
+desligado, operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado e aberto de novo,
+sistema parado e derrubado no meio de uma entrada, um OBS recém-aberto se montando sem nenhum clique e a vinheta conferida
+quadro a quadro. Além disso, mais de 600 testes automáticos rodam contra um OBS simulado, e a instalação, a atualização
+(também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o serviço do Windows, o firewall e as
+permissões de mentira. A instalação também já foi feita de verdade num Windows 11, com o OBS 33.0.3, e o painel conectou
+nele.
 
 **Ainda não testado:**
 
-- OBS 33 (a rádio usa o 33.0.3): os pedidos que o sistema faz são os mesmos, conferido no código do obs-websocket, mas falta
-  o teste nele de verdade;
+- exibir notícias e patrocinadores no OBS 33 (a rádio usa o 33.0.3): os pedidos que o sistema faz são os mesmos, conferido no
+  código do obs-websocket, mas por enquanto só a conexão foi vista funcionando nele;
 - webcams e mesa de som de verdade;
 - uma transmissão real para YouTube, Facebook ou outro serviço;
-- os scripts de instalação num PC limpo, com o serviço do Windows de verdade;
+- atualizar, restaurar e desinstalar com o serviço do Windows de verdade;
 - o Claude conectando por um túnel.
 
 Por isso, faça o [primeiro teste](#o-primeiro-teste-com-a-transmissão-parada) com a transmissão parada.
@@ -256,7 +271,7 @@ Em `http://localhost:8770`, na tela **Sistema**, use a porta 4460, sem senha. Os
 | Pasta | O que tem |
 |---|---|
 | `app/obs/` | conversa com o OBS: conexão, estado, cortes, som, GC e o simulador |
-| `app/automation/` | horários, preparação das cenas e o motor do modo automático |
+| `app/automation/` | horários, preparação das cenas, o motor do modo automático e o zelador, que monta o OBS sozinho |
 | `app/news/`, `app/sponsors/`, `app/arts/` | notícias, rodízio e biblioteca de artes |
 | `app/web/`, `app/mcp/`, `app/auth/` | painel, ferramentas do Claude, usuários, tokens e OAuth |
 | `layouts/` | as páginas que o OBS mostra: notícia, card e GC |

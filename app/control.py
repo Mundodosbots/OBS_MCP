@@ -11,7 +11,7 @@ import base64
 import shutil
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
@@ -28,10 +28,12 @@ from app.obs.items import delete_source, enable_item, read_items, scenes_inside,
 from app.obs.state import ObsState, Scene, Source
 from app.obs.switcher import DRY_CUT
 from app.redact import has_hidden, mask_data
-from app.services import Services
 from app.settings_store import SoundMeasure, TransitionConfig
 from app.sponsors.service import IMAGE_EXT
 from app.timeutil import fmt_local, now_local
+
+if TYPE_CHECKING:
+    from app.services import Services
 
 OUTPUT_WAIT_S = 15.0  # quanto o OBS pode levar para começar ou parar de transmitir ou gravar
 
@@ -165,8 +167,9 @@ async def _show_now(services: Services, scene: Scene) -> None:
 
 # ----------------------------------------------------------- cenas do sistema
 async def prepare_scenes(services: Services) -> str:
-    done = await scenes.prepare(services.obs)
-    await services.obs.refresh()
+    async with services.building:
+        done = await scenes.prepare(services.obs)
+        await services.obs.refresh()
     await services.gc.publish()
     return f"Pronto: {'; '.join(done)}." if done else "As cenas do sistema já estavam prontas. Nada foi mudado."
 
@@ -177,12 +180,28 @@ async def put_gc(services: Services, ref: str = "") -> str:
     chosen = [resolver.find_scene(state, ref)] if ref else resolver.cameras(state, settings_store.roles())
     if not chosen:
         raise ObsError("Nenhuma câmera escolhida: marque em Automação quais cenas são câmeras.")
-    added = []
-    for scene in chosen:
-        if await scenes.put_gc(services.obs, scene):
-            added.append(scene.name)
-            await _show_now(services, scene)
+    added = await put_gc_on(services, chosen)
     return f"GC colocado em: {', '.join(added)}." if added else "O GC já estava em todas. Nada foi mudado."
+
+
+async def raise_gc(services: Services, scene: Scene) -> bool:
+    """Traz o GC para cima do que o esconde na cena. Diz se precisou."""
+    async with services.building:
+        if not await scenes.raise_gc(services.obs, scene):
+            return False
+        await _show_now(services, scene)
+        return True
+
+
+async def put_gc_on(services: Services, chosen: list[Scene]) -> list[str]:
+    """Põe o GC nestas cenas e devolve o nome das que ainda não o tinham."""
+    added = []
+    async with services.building:
+        for scene in chosen:
+            if await scenes.put_gc(services.obs, scene):
+                added.append(scene.name)
+                await _show_now(services, scene)
+    return added
 
 
 def radio_camera(state: ObsState, target: Scene | None = None) -> Scene | None:

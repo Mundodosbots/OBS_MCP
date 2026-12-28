@@ -14,6 +14,7 @@ from app.obs.state import ObsState, Scene
 from app.settings_store import ObsRef
 
 GROUND_COLOR = 0xFF2D0E1C  # roxo do fundo das artes (#1c0e2d), na ordem do OBS: alfa, azul, verde, vermelho
+HIDES_GC = 0.5  # uma imagem deste tamanho (parte da tela) por cima do GC o esconde
 # Fontes que nunca são a imagem de uma câmera
 _NOT_A_CAMERA = {"color_source", "image_source", "slideshow", "text_gdiplus", "text_ft2_source", "browser_source"}
 
@@ -68,6 +69,17 @@ async def require_part(obs: ObsService, scene: Scene, part: Part) -> Item:
 
 
 # --------------------------------------------------------------- preparação
+async def incomplete(obs: ObsService) -> bool:
+    """Falta no OBS alguma cena do sistema, ou alguma fonte dentro delas?"""
+    state, roles = obs.state, settings_store.roles()
+    for role, parts in RECIPES.items():
+        scene = resolver.system_scene(state, roles, role)
+        items = await read_items(obs, scene.uuid) if scene else []
+        if scene is None or any(part_of(items, part) is None for part in parts):
+            return True
+    return False
+
+
 async def prepare(obs: ObsService) -> list[str]:
     """Cria no OBS o que faltar das cenas do sistema. Pode repetir à vontade. Devolve o que foi feito."""
     done: list[str] = []
@@ -148,6 +160,27 @@ async def put_gc(obs: ObsService, scene: Scene) -> bool:
     return False
 
 
+def cover_over_gc(items: list[Item], gc: Scene, canvas: tuple[int, int]) -> float | None:
+    """Quanto da tela (0 a 1) está ocupado por algo por cima do GC. None: ele não está ligado, em tela cheia, na cena."""
+    shown = [item for item in items if item.enabled and not item.off_screen]
+    place = next((n for n, item in enumerate(shown) if item.uuid == gc.uuid), None)
+    if place is None or shown[place].visible_area(canvas) < 0.99:
+        return None
+    return max((item.visible_area(canvas) for item in shown[place + 1:]), default=0.0)
+
+
+async def raise_gc(obs: ObsService, scene: Scene) -> bool:
+    """O OBS põe cada fonte nova por cima de tudo: uma câmera colocada depois do GC o esconde. Traz ele de volta para cima.
+    Um logotipo pequeno por cima do GC fica onde está. Diz se precisou."""
+    gc = resolver.system_scene(obs.state, settings_store.roles(), "gc")
+    items = await read_items(obs, scene.uuid)
+    if gc is None or (cover_over_gc(items, gc, obs.state.canvas) or 0) < HIDES_GC:
+        return False
+    item = next(i for i in items if i.uuid == gc.uuid and i.enabled)
+    await obs.call("SetSceneItemIndex", sceneUuid=scene.uuid, sceneItemId=item.id, sceneItemIndex=len(items) - 1)
+    return True
+
+
 # --------------------------------------------------------------- conteúdo
 async def set_art(obs: ObsService, scene: Scene, url: str) -> None:
     art = await require_part(obs, scene, ART)
@@ -165,17 +198,27 @@ async def camera_source(obs: ObsService, camera: Scene) -> tuple[str, str]:
     return chosen.uuid, chosen.name
 
 
+async def has_picture(obs: ObsService, camera: Scene) -> bool:
+    """Há alguma imagem na cena, além do GC? Numa câmera ainda por ligar, a janelinha mostraria só o letreiro em miniatura."""
+    role = resolver.camera_role(obs.state, settings_store.roles(), camera)
+    if role and resolver.source_of(obs.state, role.janela):
+        return True
+    gc = resolver.system_scene(obs.state, settings_store.roles(), "gc")
+    return any(item.enabled and not item.off_screen and (gc is None or item.uuid != gc.uuid)
+               and item.visible_area(obs.state.canvas) > 0 for item in await read_items(obs, camera.uuid))
+
+
 async def is_layout(obs: ObsService, scene: Scene) -> bool:
     """A cena foi feita com um layout (ou ficou pela metade, só com coisas nossas)? Uma do operador nunca é coberta."""
     items = await read_items(obs, scene.uuid)
     return part_of(items, ART) is not None or not [item for item in items if part_of([item], GROUND) is None]
 
 
-async def window_changes(obs: ObsService, scene: Scene, camera: Scene,
+async def window_changes(obs: ObsService, scene: Scene, camera: Scene | None,
                          box: tuple[float, float, float, float]) -> dict[int, bool]:
-    """Itens a ligar e desligar na cena para a janelinha da arte mostrar esta câmera e nenhuma outra. Se o operador
-    ajustou o tamanho dela à mão, respeita."""
-    uuid, _name = await camera_source(obs, camera)
+    """Itens a ligar e desligar na cena para a janelinha da arte mostrar esta câmera e nenhuma outra (None: nenhuma). Se o
+    operador ajustou o tamanho dela à mão, respeita."""
+    uuid = (await camera_source(obs, camera))[0] if camera else ""
     roles = settings_store.roles()
     others = {(await camera_source(obs, other))[0] for other in resolver.cameras(obs.state, roles)} - {uuid}
     items = await read_items(obs, scene.uuid)
@@ -189,6 +232,8 @@ async def window_changes(obs: ObsService, scene: Scene, camera: Scene,
             current = item
         elif item.enabled and (item.uuid in others or at_window):
             changes[item.id] = False
+    if not uuid:
+        return changes
     if current is None:
         changes[await add_item(obs, scene.uuid, uuid, fit(*box, fill=True), index=art.index + 1 if art else None,
                                enabled=False)] = True

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from pathlib import Path
 
 from app import settings_store
 from app.obs.client import WHERE, ObsClient, ObsError
+from app.obs.service import Connection
 from app.settings_store import KEY_SYSTEM
 
 USERS = Path(os.environ.get("PUBLIC", r"C:\Users\Public")).parent  # o serviço enxerga as contas de todos
@@ -41,6 +43,34 @@ def _find() -> list[LocalObs]:
     return found
 
 
+async def _answers(obs: LocalObs) -> str:
+    """Por que este OBS não aceitou a conexão ('' = aceitou)."""
+    try:
+        client = await ObsClient.open(HOST, obs.port, obs.password, timeout_s=ANSWER_S, on_event=lambda *_: None)
+    except ObsError as exc:
+        return str(exc)
+    await client.close()
+    return ""
+
+
+def _save(obs: LocalObs) -> None:
+    cfg = settings_store.system()
+    cfg.obs_host, cfg.obs_port, cfg.obs_password = HOST, obs.port, obs.password
+    settings_store.save(KEY_SYSTEM, cfg, changed=("obs_host", "obs_port", "obs_password"))
+
+
+async def renew_password(current: Connection) -> bool:
+    """O OBS deste PC recusou a senha: procura a nova no que ele guardou e só troca se ela funcionar. Não muda a porta nem o
+    computador, que podem ter sido escolhidos de propósito."""
+    if current.host.lower() not in (HOST, "localhost"):
+        return False
+    for obs in await asyncio.to_thread(_find):
+        if obs.enabled and obs.port == current.port and obs.password != current.password and not await _answers(obs):
+            _save(obs)
+            return True
+    return False
+
+
 async def adopt() -> str:
     """Passa a usar a porta e a senha do OBS deste PC. Devolve por que ele ainda não respondeu ('' = respondeu)."""
     found = _find()
@@ -52,16 +82,9 @@ async def adopt() -> str:
         raise ObsError(f"O servidor WebSocket do OBS está desligado. Ligue em {WHERE} e tente de novo.")
     chosen, problem = enabled[0], ""
     for candidate in enabled:
-        try:
-            client = await ObsClient.open(HOST, candidate.port, candidate.password, timeout_s=ANSWER_S,
-                                          on_event=lambda *_: None)
-        except ObsError as exc:
-            problem = problem or str(exc)
-        else:
-            await client.close()
+        if not (refusal := await _answers(candidate)):
             chosen, problem = candidate, ""
             break
-    cfg = settings_store.system()
-    cfg.obs_host, cfg.obs_port, cfg.obs_password = HOST, chosen.port, chosen.password
-    settings_store.save(KEY_SYSTEM, cfg, changed=("obs_host", "obs_port", "obs_password"))
+        problem = problem or refusal
+    _save(chosen)
     return problem

@@ -11,6 +11,7 @@ from app.auth import sessions, users
 from app.auth.oauth.service import purge_expired as purge_oauth
 from app.automation.airing import Airing
 from app.automation.engine import AutomationEngine
+from app.automation.keeper import Keeper
 from app.backup import BackupService
 from app.config import Settings
 from app.db.session import db_session
@@ -32,10 +33,12 @@ class Services:
     def __init__(self, settings: Settings, *, news_transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.settings = settings
         self.obs = ObsService()
-        self.switcher = Switcher(self.obs)
         self.gc = GcPublisher(self.obs)
+        self.switcher = Switcher(self.obs, self.gc)
         self.stream = StreamMonitor(self.obs)
         self.engine = AutomationEngine(self.obs, Airing(self.obs, self.switcher, self.gc), media_dir=settings.media_dir)
+        self.building = asyncio.Lock()  # duas pessoas (ou o zelador) não montam cenas ao mesmo tempo
+        self.keeper = Keeper(self)
         self.collector = NewsCollector(transport=news_transport)
         self.confirmations = ConfirmationStore()
         self.backup = BackupService(settings)
@@ -49,6 +52,7 @@ class Services:
         await self.obs.start()
         self._tasks.spawn(self.collector.run_forever(self._stop), "noticias")
         self._tasks.spawn(self.gc.run_forever(self._stop), "gc")
+        self._tasks.spawn(self.keeper.run_forever(self._stop), "zelador")
         self._tasks.spawn(self._maintenance(), "manutencao")
         self._tasks.spawn(self.backup.run_forever(self._stop), "copia-diaria")
 

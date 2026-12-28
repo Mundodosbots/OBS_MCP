@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!--
   Notícia (1920x1080) para uma fonte "Navegador" do OBS.
-  Os campos chegam pela URL: noticia.html?titulo=...&imagem=...&chamada=...
+  Os campos chegam pela URL: noticia.html?titulo=...&imagem=...&chamada=... (sem_camera=1 tira a moldura da janelinha)
   A câmera entra POR CIMA desta fonte, na posição da meta "janela" (a moldura já está desenhada).
   Áreas livres para o GC da rádio: faixa de baixo (y >= 1000), relógio (x <= 320, y >= 930) e centro de baixo.
 -->
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="campos" content="titulo,imagem,chamada">
+<meta name="campos" content="titulo,imagem,chamada,sem_camera">
 <meta name="janela" content="1400,694,480,270">
 <title>Notícia</title>
 <style>
@@ -57,6 +57,7 @@
 <script>
   document.getElementById("title").textContent = field("titulo");
   document.getElementById("teaser").textContent = field("chamada");
+  document.getElementById("frame").hidden = Boolean(field("sem_camera"));
   const image = document.getElementById("image");
   image.onerror = () => image.remove();
   if (field("imagem")) image.src = field("imagem"); else image.remove();

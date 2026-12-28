@@ -8,7 +8,7 @@ from app import control, settings_store
 from app.obs import resolver
 from app.obs.client import ObsError
 from app.obs.items import read_items
-from app.obs.scenes import RECIPES, part_of
+from app.obs.scenes import incomplete
 from app.ops import sponsor_status
 from app.services import Services
 from app.sponsors import service as sponsors
@@ -88,14 +88,22 @@ async def _cameras(services: Services) -> Result:
 
 
 async def _scenes(services: Services) -> Result:
-    state, roles = services.obs.state, settings_store.roles()
-    for role, parts in RECIPES.items():
-        scene = resolver.system_scene(state, roles, role)
-        items = await read_items(services.obs, scene.uuid) if scene else []
-        if scene is None or any(part_of(items, part) is None for part in parts):
-            return False, "O sistema cria as que faltam: notícia, patrocinador, card e GC. As suas cenas não mudam.", [
-                Action("Preparar cenas", "/automacao/preparar-cenas?de=inicio")]
-    return True, "Tudo certo.", []
+    if not await incomplete(services.obs):
+        return True, "Tudo certo.", []
+    what = "O sistema cria as que faltam: notícia, patrocinador, card e GC. As suas cenas não mudam."
+    return False, f"{what}{_alone(services)}", [Action("Preparar cenas", "/automacao/preparar-cenas?de=inicio")]
+
+
+def _alone(services: Services) -> str:
+    """O que dizer de um item que o zelador resolve sem ninguém clicar."""
+    keeper = services.keeper
+    if not keeper.enabled():
+        return ""
+    if keeper.problem:
+        return f" Não deu para fazer sozinho: {keeper.problem}"
+    if waiting := keeper.waiting_for():
+        return f" Para não mexer com {waiting} no ar, ele espera ela parar. Se quiser agora, use o botão."
+    return " Ele faz isso sozinho, em alguns segundos."
 
 
 async def _gc(services: Services) -> Result:

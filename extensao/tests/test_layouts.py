@@ -44,7 +44,7 @@ def query(url):
 
 
 def test_layouts_do_pacote(options):
-    assert options["noticia"].fields == ["titulo", "imagem", "chamada"]
+    assert options["noticia"].fields == ["titulo", "imagem", "chamada", "sem_camera"]
     assert options["noticia"].window == (1400, 694, 480, 270)
     assert options["patrocinio_card"].window is None
     for item in options.values():

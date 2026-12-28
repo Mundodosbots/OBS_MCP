@@ -12,7 +12,7 @@ import logging
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from app.obs.client import ObsError, ObsRequestError
 from app.obs.items import shown_sources
@@ -22,7 +22,7 @@ from app.settings_store import TransitionConfig
 
 log = logging.getLogger(__name__)
 
-KINDS = {"fade": "fade_transition", "cut": "cut_transition"}
+KINDS = {"fade": "fade_transition", "cut": "cut_transition", "vinheta": "cut_transition"}  # a vinheta esconde um corte seco
 SETTLE_S = 5.0  # espera máxima por uma transição que já estava rodando
 END_MARGIN_S = 2.0
 SWAP_S = 1.0  # espera máxima pela cena que o OBS joga no preview depois de um corte
@@ -62,9 +62,16 @@ class OperatorTookOver(Exception):
 Remember = Callable[[OperatorSetup | None], None]
 
 
+class Curtain(Protocol):
+    """Quem passa a vinheta por cima do corte (o GC)."""
+
+    async def can_wipe(self, leaving: Scene, entering: Scene) -> bool: ...
+    async def wipe(self, entering: Scene, given_up: asyncio.Event) -> bool: ...
+
+
 class Switcher:
-    def __init__(self, obs: ObsService) -> None:
-        self.obs = obs
+    def __init__(self, obs: ObsService, curtain: Curtain | None = None) -> None:
+        self.obs, self.curtain = obs, curtain
         self._lock = asyncio.Lock()
         self._running: set[asyncio.Task] = set()
         self._previewed: deque[str] = deque(maxlen=20)  # cenas (uuid) que passaram pelo preview desde o começo da troca
@@ -77,13 +84,18 @@ class Switcher:
         `transition=None` usa a que está escolhida no OBS. `only_from` é a cena que tem de estar no ar para o corte
         valer; se for outra, levanta OperatorTookOver sem cortar. `remember` recebe o que é do operador antes de cada
         mudança (e None depois de devolver): guardado em disco, permite consertar depois de uma queda. Se quem pediu
-        for cancelado, a troca termina e devolve tudo assim mesmo.
+        for cancelado, a troca termina e devolve tudo assim mesmo; só no meio da vinheta, antes do corte, ela para ali.
         """
+        given_up = asyncio.Event()
         task = asyncio.create_task(self._cut(scene, transition, only_from, give_back_preview,
-                                             remember or (lambda _setup: None)))
+                                             remember or (lambda _setup: None), given_up))
         self._running.add(task)
         task.add_done_callback(self._finished)
-        return await asyncio.shield(task)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            given_up.set()
+            raise
 
     async def idle(self) -> None:
         """Espera terminar a troca que estiver em andamento, nossa ou de outra pessoa."""
@@ -101,7 +113,7 @@ class Switcher:
             log.info("Troca de cena não terminou: %s", error)
 
     async def _cut(self, scene: Scene, transition: TransitionConfig | None, only_from: Scene | None,
-                   give_back_preview: bool, remember: Remember) -> CutResult:
+                   give_back_preview: bool, remember: Remember, given_up: asyncio.Event) -> CutResult:
         loop = asyncio.get_running_loop()
         async with self._lock:
             await self._settled()
@@ -115,10 +127,16 @@ class Switcher:
             before, at = state.program, loop.time()
             try:
                 steps: list[tuple[str, dict[str, Any]]] = []
+                wipe = transition is not None and transition.tipo == "vinheta"
+                if wipe and not (self.curtain and before and await self.curtain.can_wipe(before, scene)):
+                    wipe, transition = False, transition.model_copy(update={"tipo": "fade"})
                 if transition is not None:
                     await self._choose(scene, transition, setup, remember)
                     if transition.tipo == "fade":
                         steps.append(("SetCurrentSceneTransitionDuration", {"transitionDuration": transition.duracao_ms}))
+                if wipe and not await self.curtain.wipe(scene, given_up):
+                    before = None  # ninguém saiu do ar: não há o que esperar no preview
+                    raise ObsError("quem pediu a troca desistiu dela.")
                 if only_from is not None and (program := (await self.obs.fresh()).program) != only_from:
                     raise OperatorTookOver(program)
                 ended = self.obs.transition_end

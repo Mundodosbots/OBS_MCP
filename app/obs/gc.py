@@ -19,11 +19,14 @@ from app.obs import layouts, resolver, scenes
 from app.obs.client import ObsError
 from app.obs.items import read_items
 from app.obs.service import ObsService
-from app.obs.state import ObsState
+from app.obs.state import ObsState, Scene
 
 log = logging.getLogger(__name__)
 
 EVENT = "obsAgenteGc"  # o mesmo nome está no gc.html
+WIPE_EVENT = "obsAgenteVinheta"  # idem
+WIPE_LABELS = {"noticia": "NOTÍCIA", "patrocinio": "PATROCÍNIO", "card": "PATROCÍNIO"}
+SMALL = 0.1  # parte da tela que um logotipo por cima do GC pode ocupar sem estragar a vinheta
 EVERY_S = 10.0
 EAGER_EVERY_S, EAGER_FOR_S = 2.0, 10.0  # a página pode estar abrindo: logo depois de uma mudança, repete mais
 HEADLINES = 12
@@ -59,9 +62,7 @@ class GcPublisher:
         try:
             await self._fix_page()
             # vai como texto: no caminho até a página, o OBS joga fora listas que não sejam de objetos
-            data = {"estado": json.dumps(self.payload(), ensure_ascii=False)}
-            await self.obs.call("CallVendorRequest", vendorName="obs-browser", requestType="emit_event",
-                                requestData={"event_name": EVENT, "event_data": data})
+            await self._emit(EVENT, {"estado": json.dumps(self.payload(), ensure_ascii=False)})
         except ObsError as exc:
             if self.error != str(exc):
                 log.warning("Não deu para atualizar o GC: %s", exc)
@@ -69,6 +70,47 @@ class GcPublisher:
             return False
         self.error = ""
         return True
+
+    async def can_wipe(self, leaving: Scene, entering: Scene) -> bool:
+        """Dá para passar a vinheta nesta troca? Quem a desenha é a página do GC, que segue aberta de uma cena para a outra:
+        por isso ele tem de estar por cima das duas."""
+        return not self.error and await self._covers(leaving) and await self._covers(entering)
+
+    async def wipe(self, entering: Scene, given_up: asyncio.Event) -> bool:
+        """Começa a vinheta e volta quando ela cobre a tela toda: é a hora de cortar. Se falhar, fica só o corte seco.
+        Devolve False se quem pediu desistiu antes disso (o PÂNICO, por exemplo): ela sai da tela na hora."""
+        role = resolver.role_of(self.obs.state, settings_store.roles(), entering)
+        try:
+            await self._emit(WIPE_EVENT, {"rotulo": WIPE_LABELS.get(role or "", "")})
+        except ObsError as exc:
+            log.warning("Não deu para passar a vinheta: %s", exc)
+            return True
+        try:
+            await asyncio.wait_for(given_up.wait(), settings_store.WIPE_COVERS_S)
+        except TimeoutError:
+            return True
+        await self.stop_wipe()
+        return False
+
+    async def stop_wipe(self) -> None:
+        """Tira a vinheta da tela, se ela ainda estiver passando."""
+        try:
+            await self._emit(WIPE_EVENT, {"parar": "1"})
+        except ObsError as exc:
+            log.warning("Não deu para tirar a vinheta: %s", exc)
+
+    async def _covers(self, scene: Scene) -> bool:
+        """O GC está ligado na cena, em tela cheia, com a página dentro dele e nada maior que um logotipo por cima?"""
+        gc = resolver.system_scene(self.obs.state, settings_store.roles(), "gc")
+        if gc is None:
+            return False
+        over = scenes.cover_over_gc(await read_items(self.obs, scene.uuid), gc, self.obs.state.canvas)
+        page = scenes.part_of(await read_items(self.obs, gc.uuid), scenes.GC_PAGE)
+        return over is not None and over < SMALL and page is not None and page.enabled
+
+    async def _emit(self, event: str, data: dict[str, str]) -> None:
+        await self.obs.call("CallVendorRequest", vendorName="obs-browser", requestType="emit_event",
+                            requestData={"event_name": event, "event_data": data})
 
     async def _fix_page(self) -> None:
         """Corrige o endereço da página se ela veio de outra pasta ou de uma versão anterior do sistema."""

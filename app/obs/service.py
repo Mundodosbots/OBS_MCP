@@ -63,6 +63,7 @@ class ObsService:
         self.state = st.ObsState(error=NOT_YET)
         self.detector = ManualDetector()
         self.version = ""
+        self.refused = False  # o OBS está aberto, mas recusou a senha
         self.connection = effective_connection()
         self.in_transition = False
         self.transition_end = asyncio.Event()  # trocado por um novo a cada transição que termina
@@ -121,11 +122,13 @@ class ObsService:
             try:
                 self._client = await ObsClient.open(conn.host, conn.port, conn.password, timeout_s=timeout_s,
                                                     on_event=self._on_event)
+                self.refused = False
                 await self._follow(self._client)
                 raise ObsOffline("O OBS foi fechado ou a conexão com ele caiu.")
             except ObsError as exc:
+                self.refused = isinstance(exc, ObsAuthError)
                 await self._publish(self._unavailable(exc))
-                if isinstance(exc, ObsAuthError):
+                if self.refused:
                     pause = RETRY_AUTH_S
             except Exception as exc:  # noqa: BLE001 - o serviço tem de continuar tentando
                 log.exception("Erro inesperado ao acompanhar o OBS")

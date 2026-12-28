@@ -42,10 +42,12 @@ def _system_scene(obs: ObsService, role: str) -> Scene:
 
 async def news(obs: ObsService, camera: Scene, prepared: PreparedNews) -> Material:
     cfg, scene, layout = settings_store.automation(), _system_scene(obs, "noticia"), layouts.get("noticia")
+    shown = camera if await scenes.has_picture(obs, camera) else None
     await scenes.set_art(obs, scene, layout.url(
-        {"titulo": prepared.title, "imagem": prepared.image_path, "chamada": cfg.noticia_chamada}))
+        {"titulo": prepared.title, "imagem": prepared.image_path, "chamada": cfg.noticia_chamada,
+         "sem_camera": "" if shown else "1"}))
     box = layout.window_box(obs.state.canvas)
-    window = await scenes.window_changes(obs, scene, camera, box) if box else {}
+    window = await scenes.window_changes(obs, scene, shown, box) if box else {}
     await sound.carry(obs, await sound.audible(obs, camera.uuid), scene.uuid, window)
     return Material(scene, cfg.noticia_duracao_s)
 

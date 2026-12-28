@@ -237,8 +237,9 @@ class ConfigurarAutomacao(BaseModel):
         description="Campos a mudar ({} só mostra a configuração atual). Principais: bloco_minutos, noticia_ativa, "
                     "patrocinador_ativo, noticia_offset_min, patrocinador_offset_min, limite_tentativa_min, "
                     "noticia_duracao_s, patrocinador_imagem_duracao_s, patrocinador_video_max_s, patrocinador_sem_som, "
-                    "transicao_entrada e transicao_saida ({tipo: fade ou cut, duracao_ms}), esconder_cartao (o cartão "
+                    "transicao_entrada e transicao_saida ({tipo: vinheta, fade ou cut, duracao_ms}), esconder_cartao (o cartão "
                     "do programa some do GC durante a exibição), noticia_chamada, intervalo_minimo_entre_insercoes_s, "
+                    "montar_sozinho (criar e consertar as cenas do sistema e pôr o GC nas câmeras sem ninguém pedir), "
                     "retomar_apos_reinicio, retomar_pausa_manual_min (minutos sem mexida no OBS para religar sozinho "
                     "depois de uma pausa; 0 = não religa).")
 

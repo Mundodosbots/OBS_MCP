@@ -16,8 +16,9 @@ from app.db.session import db_session
 
 log = logging.getLogger(__name__)
 
-TransitionType = Literal["fade", "cut"]
-TRANSITION_LABELS: dict[str, str] = {"fade": "Esmaecer", "cut": "Corte seco"}
+TransitionType = Literal["vinheta", "fade", "cut"]
+TRANSITION_LABELS: dict[str, str] = {"vinheta": "Vinheta animada", "fade": "Esmaecer", "cut": "Corte seco"}
+WIPE_COVERS_S = 0.7  # da ordem à página do GC até a vinheta cobrir a tela toda (ver layouts/gc.html)
 
 DEFAULT_FEEDS = [
     "https://radio93fm.com.br/category/destaques/feed",
@@ -31,7 +32,8 @@ class TransitionConfig(BaseModel):
 
     @property
     def duration_s(self) -> float:
-        return self.duracao_ms / 1000 if self.tipo == "fade" else 0.0
+        """Quanto antes do corte (vinheta) ou depois dele (esmaecer) a imagem que sai deixa de aparecer inteira."""
+        return {"fade": self.duracao_ms / 1000, "vinheta": WIPE_COVERS_S, "cut": 0.0}[self.tipo]
 
 
 class AutomationConfig(BaseModel):
@@ -53,8 +55,8 @@ class AutomationConfig(BaseModel):
     patrocinador_sem_som: bool = True  # o áudio da rádio continua; o do vídeo não entra por cima
 
     # No ar
-    transicao_entrada: TransitionConfig = TransitionConfig()
-    transicao_saida: TransitionConfig = TransitionConfig()
+    transicao_entrada: TransitionConfig = TransitionConfig(tipo="vinheta")
+    transicao_saida: TransitionConfig = TransitionConfig(tipo="vinheta")
     esconder_cartao: bool = True  # o cartão do programa some do GC durante a inserção; faixa e relógio ficam
 
     # Notícias
@@ -70,6 +72,7 @@ class AutomationConfig(BaseModel):
     limpeza_midia_dias: int = Field(default=7, ge=1, le=365)
 
     # Comportamento
+    montar_sozinho: bool = True  # cenas do sistema, GC nas câmeras e senha do OBS: ver app/automation/keeper.py
     retomar_apos_reinicio: bool = False
     # Depois de uma pausa por mexida manual, religa sozinho quando ninguém troca a cena do ar por este tempo
     # (cada nova mexida recomeça a contagem). 0 = só volta quando alguém religar.
@@ -162,6 +165,7 @@ KEY_SYSTEM = "sistema"
 KEY_ENGINE_STATE = "estado_motor"
 KEY_INSERTION = "insercoes_por_desfazer"
 KEY_SOUND_CHECK = "som_medido"
+KEY_GC_PLACED = "gc_ja_colocado"  # câmeras (uuid) em que o zelador já pôs o GC
 
 SECTIONS: dict[str, tuple[str, type[BaseModel]]] = {
     KEY_AUTOMATION: ("Automação", AutomationConfig),

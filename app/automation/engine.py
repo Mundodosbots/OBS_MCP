@@ -180,6 +180,10 @@ class AutomationEngine:
         self.events = [*self.events[-49:], Event(now_utc(), text, level)]
         log.log(logging.INFO if level == "info" else logging.WARNING, "Automação: %s", text)
 
+    def note(self, text: str) -> None:
+        """Anota nos acontecimentos do painel algo que outra parte do sistema fez sozinha."""
+        self._event(text)
+
     @property
     def busy(self) -> bool:
         return self._insertion is not None and not self._insertion.done()

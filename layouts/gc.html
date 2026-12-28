@@ -3,6 +3,7 @@
   GC da rádio (1920x1080, fundo transparente): letreiro de notícias, relógio e cartão do programa.
   Fica aberto o tempo todo, por cima das câmeras e das artes. Quem manda o conteúdo é o sistema, por um aviso do OBS
   ("obsAgenteGc"), sempre com o estado inteiro. Se o sistema parar, a página segue com o que recebeu por último.
+  Outro aviso ("obsAgenteVinheta") passa a vinheta por cima de tudo: o sistema corta a cena enquanto ela cobre a tela.
   Lugares combinados com os outros layouts: letreiro em y >= 1000, relógio em x <= 320 e y >= 930, cartão no centro
   (x de 640 a 1360, y de 680 a 975).
 -->
@@ -38,6 +39,18 @@
   #program { font-size: 46px; line-height: 56px; font-weight: 900; }
   #presenter { font-size: 32px; line-height: 42px; font-weight: 600; color: #f3e9ff; }
   #phrase { margin-top: 8px; font-size: 28px; line-height: 38px; color: #f3e9ff; }
+  /* Vinheta: uma faixa só, mais larga que a tela, que entra pela esquerda, cobre tudo de 0,45 s a 1,05 s e sai pela direita.
+     O sistema corta 0,7 s depois de pedir (WIPE_COVERS_S): a folga dos dois lados é para o PC ocupado. */
+  #wipe { position: absolute; inset: 0; z-index: 10; overflow: hidden; visibility: hidden; }
+  #wipe.go { visibility: visible; }
+  #train { position: absolute; left: -640px; top: -20px; width: 3200px; height: 1120px; transform: translateX(-3300px) skewX(-14deg); background: linear-gradient(90deg, #b42be0 0 110px, #e8638b 110px 220px, #f9a31a 220px 330px, #1a0d29 330px 2870px, #f9a31a 2870px 2980px, #e8638b 2980px 3090px, #b42be0 3090px 3200px); }
+  #wipe.go #train { animation: train 1.5s linear both; }
+  #wipe-label { position: absolute; left: 160px; right: 160px; top: 430px; height: 220px; line-height: 200px; text-align: center; font-size: 130px; font-weight: 900; letter-spacing: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; }
+  #wipe-label::after { content: ""; position: absolute; left: 50%; bottom: 6px; width: 320px; height: 12px; margin-left: -160px; border-radius: 6px; background: var(--brand); }
+  #wipe-label:empty { display: none; }
+  #wipe.go #wipe-label { animation: label 1.5s linear both; }
+  @keyframes train { 0% { transform: translateX(-3300px) skewX(-14deg); animation-timing-function: cubic-bezier(.2, .7, .3, 1) } 30% { transform: translateX(-40px) skewX(-14deg); animation-timing-function: linear } 70% { transform: translateX(40px) skewX(-14deg); animation-timing-function: cubic-bezier(.7, 0, .8, .3) } 100% { transform: translateX(3300px) skewX(-14deg) } }
+  @keyframes label { 0%, 22% { opacity: 0; transform: translateX(-120px) } 36% { opacity: 1; transform: none } 66% { opacity: 1; transform: none } 76%, 100% { opacity: 0; transform: translateX(160px) } }
   .line { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
   .line:empty { display: none; }
 </style>
@@ -50,6 +63,7 @@
   </div></div>
   <div id="clock" class="part off"></div>
   <div id="ticker" class="part off"><div id="label">NOTÍCIAS</div><div id="row"></div></div>
+  <div id="wipe"><div id="train"></div><div id="wipe-label"></div></div>
 <script>
   const SPEED = 150;          // pontos por segundo do letreiro
   const SILENCE_MS = 30000;   // sem ouvir o sistema por este tempo, a inserção já acabou
@@ -68,6 +82,16 @@
     }
     render();
   });
+
+  // Na volta para a câmera não vem rótulo: mostra o nome do programa, se houver.
+  addEventListener("obsAgenteVinheta", (event) => {
+    if (event.detail.parar) return get("wipe").classList.remove("go");
+    get("wipe-label").textContent = event.detail.rotulo || (state && state.programa) || "";
+    get("wipe").classList.remove("go");
+    void get("wipe").offsetWidth; // obriga o navegador a recomeçar a animação
+    get("wipe").classList.add("go");
+  });
+  get("train").addEventListener("animationend", () => get("wipe").classList.remove("go"));
 
   function show(id, on) { get(id).classList.toggle("off", !on); }
 
