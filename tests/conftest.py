@@ -64,6 +64,7 @@ def env(tmp_path, monkeypatch, ready_database):
     monkeypatch.setattr("app.obs.local.USERS", tmp_path / "Users")  # nunca o OBS de verdade de quem roda os testes
     monkeypatch.setattr("app.obs.service.RETRY_S", 0.05)
     monkeypatch.setattr("app.obs.service.RETRY_AUTH_S", 0.05)
+    monkeypatch.setattr("app.obs.photo.NEWEST_S", 0.02)
     reset_settings_cache()
     settings = get_settings()
     settings.ensure_dirs()

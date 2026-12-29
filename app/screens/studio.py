@@ -21,7 +21,7 @@ from app import control, settings_store
 from app.arts import service as arts
 from app.db.models import Screen
 from app.net import DownloadError, public_addresses
-from app.obs import photo, resolver, scenes, sound
+from app.obs import devices, photo, resolver, scenes, sound
 from app.obs.client import ObsError
 from app.obs.items import Item, delete_source, fit, read_items, scenes_inside, shown_sources
 from app.obs.service import ObsService
@@ -44,6 +44,8 @@ CLEAR_CSS = "body { background-color: rgba(0, 0, 0, 0); margin: 0px auto; overfl
 KEPT = ("positionX", "positionY", "rotation", "scaleX", "scaleY", "alignment", "boundsType", "boundsAlignment", "boundsWidth",
         "boundsHeight", "cropLeft", "cropRight", "cropTop", "cropBottom", "cropToBounds")
 MAX_NAME = 120
+FIRST_IMAGE_S = 15.0  # espera pela imagem de uma câmera nova: até ela chegar, o tamanho da fonte é zero
+CHANGED_S = 1.0  # a fonte que troca de aparelho segura a imagem antiga por um instante
 
 
 @dataclass
@@ -285,8 +287,10 @@ def find_thing(state: ObsState, ref: str) -> Scene | Source:
     return resolver.find([*state.sources, *state.scenes], ref, "fonte ou cena")
 
 
-async def put(services: Services, scene: Scene, uuid: str, place: Place, undo: Undo) -> tuple[Item, bool]:
-    """Põe a fonte na cena, ou muda a que já está lá. Devolve o item e se ele é novo."""
+async def put(services: Services, scene: Scene, uuid: str, place: Place, undo: Undo, *,
+              fresh: bool = False) -> tuple[Item, bool]:
+    """Põe a fonte na cena, ou muda a que já está lá. Devolve o item e se ele é novo. `fresh`: a fonte acabou de ser criada
+    nesta cena e ainda não tem lugar."""
     obs, canvas = services.obs, services.obs.state.canvas
     items = await read_items(obs, scene.uuid)
     item = min((i for i in items if i.uuid == uuid), key=lambda i: i.off_screen, default=None)
@@ -296,6 +300,9 @@ async def put(services: Services, scene: Scene, uuid: str, place: Place, undo: U
             "CreateSceneItem", sceneUuid=scene.uuid, sourceUuid=uuid, sceneItemEnabled=False))["sceneItemId"]}
         undo.add(lambda: obs.call("RemoveSceneItem", **where))
         size = (await obs.call("GetSceneItemTransform", **where))["sceneItemTransform"]
+        transform, enabled = place.new(canvas, (size["sourceWidth"], size["sourceHeight"])), place.visible is not False
+    elif fresh:
+        where, size = {"sceneUuid": scene.uuid, "sceneItemId": item.id}, item.transform
         transform, enabled = place.new(canvas, (size["sourceWidth"], size["sourceHeight"])), place.visible is not False
     else:
         where, was_sound = {"sceneUuid": scene.uuid, "sceneItemId": item.id}, item.off_screen
@@ -357,11 +364,14 @@ async def add_existing(services: Services, scene_ref: str, source_ref: str, plac
                           {"situacao": "adicionada", "cena": _scene_data(scene), "fonte": _item_data(item)}, scene)
         thing = find_thing(state, source_ref)
         uuid, name, note = thing.uuid, thing.name, ""
+        if name in state.global_audio:
+            raise ObsError(f"'{name}' já toca em todas as cenas, por Configurações > Áudio do OBS: posta aqui também, o som "
+                           "sairia dobrado.")
         if isinstance(thing, Scene):
             if thing == scene or scene.uuid in await scenes_inside(obs, thing):
                 raise ObsError(f"A cena '{scene.name}' não pode ficar dentro dela mesma.")
             if resolver.camera_role(state, settings_store.roles(), thing):
-                uuid, name = await scenes.camera_source(obs, thing)  # só a imagem, sem o letreiro que vai por cima dela
+                uuid, name = await scenes.camera_source(obs, thing, dark=True)  # só a imagem, sem o letreiro
                 note = f" De '{thing.name}' veio só a imagem da câmera ('{name}')." if uuid != thing.uuid else ""
         direct = {item.uuid for item in await read_items(obs, scene.uuid)}
         inside = {shown.source.uuid for shown in await shown_sources(obs, scene.uuid)}
@@ -465,6 +475,10 @@ async def new_source(services: Services, screen: Screen, scene: Scene, place: Pl
 
 def _taken(state: ObsState, name: str) -> None:
     """Uma tela nova não pode tomar o nome de algo que já existe no OBS."""
+    if screen := service.by_name(name):
+        raise ScreenError(f"Já existe uma tela chamada '{name}'" + (
+            ": escolha outro nome, ou mude a que existe com editar_tela." if state.source_by_uuid(screen.source_uuid) else
+            ", que não está em nenhuma cena do OBS. Para usá-la de novo, chame obs_live_adicionar_fonte_existente."))
     if other := _same_name(state, name):
         what = "uma cena" if isinstance(other, Scene) else "uma fonte que não foi feita por aqui"
         raise ObsError(f"Já existe no OBS {what} chamada '{other.name}': escolha outro nome para a tela.")
@@ -478,8 +492,6 @@ async def create_screen(services: Services, scene_ref: str, name: str, place: Pl
     async with services.building, Undo() as undo:
         state = await obs.fresh()
         scene = resolver.find_scene(state, scene_ref)
-        if service.by_name(name):
-            raise ScreenError(f"Já existe uma tela chamada '{name}'.")
         _taken(state, name)
         screen = service.create(name, html=checked.html if checked else "", url=url, by=by, **options)
         undo.add(lambda: asyncio.to_thread(service.remove, screen.id))
@@ -614,8 +626,6 @@ async def from_model(services: Services, scene_name: str, name: str, html: str, 
     scene_name, name = clean_name(scene_name, "cena"), clean_name(name, "tela")
     async with services.building, Undo() as undo:
         state = await obs.fresh()
-        if service.by_name(name):
-            raise ScreenError(f"Já existe uma tela chamada '{name}': escolha outro nome, ou mude a que existe com editar_tela.")
         _taken(state, name)
         chosen = await _camera(services, state, camera) if checked.windows else None
         existing = _same_name(state, scene_name)
@@ -646,7 +656,7 @@ async def _camera(services: Services, state: ObsState, ref: str) -> Source | Non
         thing = resolver.default_camera(state, settings_store.roles())
         if thing is None:
             return None
-    uuid, _name = await scenes.camera_source(services.obs, thing)
+    uuid, _name = await scenes.camera_source(services.obs, thing, dark=True)
     if source := state.source_by_uuid(uuid):
         return source
     if ref:
@@ -697,7 +707,7 @@ async def add_art(services: Services, scene_ref: str, art_id: int, name: str, pl
         if video and not with_sound:
             await obs.call("SetInputMute", inputUuid=added.uuid, inputMuted=True)
         await obs.fresh()
-        item, _created = await put(services, scene, added.uuid, replace(place, visible=place.visible is not False), undo)
+        item, _created = await put(services, scene, added.uuid, place, undo, fresh=True)
         await _finish(services, scene)
     quiet = " O som dele está desligado." if video and not with_sound else ""
     return Result(f"{'Vídeo' if video else 'Imagem'} '{name}' na cena '{scene.name}'.{_place_text(item)}{quiet}",
@@ -707,6 +717,84 @@ async def add_art(services: Services, scene_ref: str, art_id: int, name: str, pl
 def _copy(source: Path, copy: Path) -> None:
     copy.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, copy)
+
+
+# --------------------------------------------------- câmera, microfone e outros aparelhos
+async def for_device(services: Services, name: str, kind: str, value: str) -> tuple[Source | None, bool]:
+    """A fonte com esse nome, se ela existe, e se já usa este aparelho. Recusa o que daria errado depois."""
+    obs, what = services.obs, devices.KINDS[kind]
+    state = await obs.fresh()
+    thing = _same_name(state, clean_name(name, "fonte"))
+    if thing and not (isinstance(thing, Source) and await devices.same_kind(obs, thing, kind)):
+        raise ObsError(f"Já existe no OBS '{thing.name}', que não é {what.label}: escolha outro nome.")
+    user = await devices.using(obs, kind, value)
+    if user and user != thing:
+        if user.name in state.global_audio:
+            raise ObsError(f"Esse som já está no OBS: é '{user.name}', que toca em todas as cenas.")
+        raise ObsError(f"Esse aparelho já está no OBS: é a fonte '{user.name}'. Para usar a mesma em outra cena, chame "
+                       "obs_live_adicionar_fonte_existente.")
+    return thing, user is not None
+
+
+async def add_device(services: Services, scene_ref: str, name: str, kind: str, value: str, place: Place, *,
+                     with_sound: bool = False, even_dark: bool = False, options: dict[str, Any] | None = None) -> Result:
+    """Põe numa cena uma câmera, um microfone, uma tela... Se já há uma fonte dessas com este nome, ela troca de aparelho.
+    Sem imagem, desfaz tudo e diz o que conferir, a não ser com `even_dark`."""
+    obs, what, name = services.obs, devices.KINDS[kind], clean_name(name, "fonte")
+    settings, size = devices.settings(kind, value) | (options or {}), (0.0, 0.0)
+    async with services.building, Undo() as undo:
+        source, same = await for_device(services, name, kind, value)
+        scene, new = resolver.find_scene(obs.state, scene_ref), source is None
+        if source is None:
+            made = await obs.call("CreateInput", sceneUuid=scene.uuid, inputName=name, inputKind=what.obs,
+                                  inputSettings=settings, sceneItemEnabled=False)
+            created = Source(made["inputUuid"], name, what.obs)
+            undo.add(lambda: delete_source(obs, created))
+            source = (await obs.fresh()).source_by_uuid(created.uuid) or created
+            if source.has_audio:
+                await obs.call("SetInputMute", inputUuid=source.uuid, inputMuted=not with_sound)
+        elif not same or options:
+            if kind == devices.ADDRESS and not even_dark:  # prova antes: um endereço errado apagaria a que está funcionando
+                async with devices.probe(obs, what, settings) as hidden:
+                    _need_image(await _first_image(obs, hidden), name, kind)
+            before = (await obs.call("GetInputSettings", inputUuid=source.uuid))["inputSettings"]
+            undo.add(lambda: obs.call("SetInputSettings", inputUuid=source.uuid, inputSettings=before, overlay=False))
+            await obs.call("SetInputSettings", inputUuid=source.uuid, inputSettings=settings, overlay=True)
+            await asyncio.sleep(CHANGED_S)
+        if what.image and what.hidden:  # do que só funciona enquanto aparece, quem confere a imagem é a foto
+            size = await _first_image(obs, source)
+            if not even_dark:
+                _need_image(size, name, kind)
+        item, _created = await put(services, scene, source.uuid, place, undo, fresh=new)
+        await _finish(services, scene)
+    done = "criada" if new else "ja_existia" if same else "trocada"
+    said = {"criada": "criada", "ja_existia": "já existia e está", "trocada": "trocou de aparelho e está"}[done]
+    text = f"Fonte '{source.name}' ({what.label}) {said} na cena '{scene.name}'."
+    if what.image:
+        text += _place_text(item) + (f" A imagem chega em {size[0]:g}x{size[1]:g}." if size[0] else "")
+    if new and what.image and source.has_audio:
+        text += f" O som dela está {'ligado' if with_sound else 'desligado'}."
+    if new and with_sound and (other := await devices.maybe_doubled(obs, kind, value)):
+        text += f"\nATENÇÃO: '{other}' talvez já capte este mesmo som. Confira se ele não ficou dobrado."
+    return Result(text, {"situacao": done, "cena": _scene_data(scene), "fonte": _item_data(item)}, scene)
+
+
+def _need_image(size: tuple[float, float], name: str, kind: str) -> None:
+    if not size[0]:
+        raise ObsError(f"Não chegou imagem de '{name}', então nada foi mudado no OBS. {devices.KINDS[kind].check} Para deixar "
+                       "pronto mesmo assim, chame de novo com mesmo_sem_imagem=true.")
+
+
+async def _first_image(obs: ObsService, source: Source) -> tuple[float, float]:
+    """Tamanho da imagem, assim que ela chega. Zero: não chegou a tempo."""
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + FIRST_IMAGE_S
+    scene, item = (await scenes_with(obs, source.uuid))[0]
+    while True:
+        now = (await obs.call("GetSceneItemTransform", sceneUuid=scene.uuid, sceneItemId=item.id))["sceneItemTransform"]
+        if now["sourceWidth"] or clock() >= deadline:
+            return now["sourceWidth"], now["sourceHeight"]
+        await asyncio.sleep(0.2)
 
 
 # ------------------------------------------------------------------------- foto

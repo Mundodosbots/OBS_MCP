@@ -51,6 +51,8 @@ INSTRUCTIONS = (
     "depois editar_tela. Olhe sempre a foto que volta, conserte o que estiver torto e só então mostre ao usuário. Relógio, "
     "letreiro, programação, patrocinadores, produtos, música e tempo se atualizam sozinhos: para mudá-los, mude o dado "
     "(salvar_programa, editar_patrocinador, salvar_itens, configurar_radio, informar_musica), e não o HTML. "
+    "\n\nCÂMERAS E SONS: listar_aparelhos mostra o que o PC do OBS enxerga, e por_aparelho_na_cena põe numa cena uma webcam, um "
+    "NDI, uma câmera IP, um microfone, o som do PC ou uma janela. escolher_cameras diz quais cenas são as câmeras da rádio. "
     "\n\nPROGRAMAS: cada programa tem horário, cena própria e os patrocinadores dele. iniciar_programa e encerrar_programa "
     "trocam agora; a troca sozinha no horário se liga em configurar_programas. "
     "\n\nMODO AUTOMÁTICO: roda sozinho no servidor, pondo notícias e patrocinadores no ar; você só liga, desliga, consulta e "

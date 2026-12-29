@@ -20,7 +20,7 @@ from app.arts.render import preview_jpeg
 from app.db.models import Screen
 from app.mcp.registry import ToolCtx, ToolReply, tool
 from app.mcp.tools.obs import ASK_FIRST, CENA, CONFIRM_FIELD, FONTE, Vazio, ask
-from app.obs import filters, resolver
+from app.obs import devices, filters, resolver
 from app.obs.client import ObsError
 from app.obs.items import scenes_inside
 from app.obs.state import Scene, Source
@@ -221,6 +221,82 @@ async def _ask_art(ctx: ToolCtx, args: PorArte) -> tuple[str, str] | None:
 async def por_arte_na_cena(ctx: ToolCtx, args: PorArte) -> ToolReply:
     return await _reply(ctx, await studio.add_art(ctx.services, args.cena, args.arte_id, args.nome, args.place(visible=True),
                                                   loop=args.repetir, with_sound=args.com_som))
+
+
+class ListarAparelhos(BaseModel):
+    tipo: Literal["", "camera", "ndi", "microfone", "som_do_pc", "som_de_programa", "tela_do_pc", "janela"] = Field(
+        default="", description="Vazio = câmeras, NDI, microfones, saídas de som e telas do PC. As janelas e os programas "
+                                "abertos só vêm quando pedidos: os títulos deles podem ser particulares.")
+
+
+@tool("listar_aparelhos", title="Ver câmeras, microfones e NDI", permission="cenas_fontes", model=ListarAparelhos, read_only=True,
+      description="Lista o que o PC do OBS enxerga agora e pode virar fonte: webcams e placas de captura, vídeos NDI da rede, "
+                  "microfones e mesas, saídas de som, telas e janelas. Diz qual já está no OBS. Uma câmera IP não aparece "
+                  "aqui: para ela, basta o endereço.")
+async def listar_aparelhos(ctx: ToolCtx, args: ListarAparelhos) -> dict:
+    found: dict[str, list[dict[str, str]]] = {}
+    notices: list[str] = []
+    for name in [args.tipo] if args.tipo else [k for k in devices.KINDS if k not in devices.PRIVATE | {devices.ADDRESS}]:
+        try:
+            seen = await devices.listed(ctx.services, name)
+        except devices.NoSuchKind as exc:
+            notices.append(str(exc))
+            continue
+        names = [device.name for device in seen]
+        found[name] = [{"nome": device.name, **({"id": device.uuid} if names.count(device.name) > 1 else {}),
+                        **({"ja_e_a_fonte": device.source} if device.source else {})} for device in seen]
+    return {"aparelhos": found, **({"avisos": notices} if notices else {})}
+
+
+class PorAparelho(Posicao):
+    cena: str = CENA
+    nome: str = Field(max_length=120, description="Nome da fonte no OBS, ex.: Câmera 2. Se já existe uma do mesmo tipo com esse "
+                                                  "nome, é ela que troca de aparelho, em todas as cenas.")
+    tipo: Literal["camera", "ndi", "camera_ip", "microfone", "som_do_pc", "som_de_programa", "tela_do_pc", "janela"] = Field(
+        description="camera = webcam ou placa de captura; ndi = vídeo de outro programa pela rede; camera_ip = câmera de rede, "
+                    "com endereço; microfone = microfone ou mesa; som_do_pc = tudo o que toca numa saída de som; "
+                    "som_de_programa = o som de um programa só.")
+    aparelho: str = Field(default="", max_length=500, description="Nome ou id que está em listar_aparelhos. Só camera_ip não usa.")
+    endereco_da_camera: str = Field(default="", max_length=500, description="Só em camera_ip: o endereço completo, que costuma "
+                                    "ser rtsp://usuario:senha@ip/caminho. Ele não volta nas respostas nem na Auditoria.")
+    com_som: bool | None = Field(default=None, description="Vazio = as de som tocam e as câmeras entram mudas.")
+    resolucao: str = Field(default="", pattern=r"^(\d{3,4}x\d{3,4})?$", description="Só em camera, ex.: 1920x1080. Vazio = a "
+                                                                                 "padrão do aparelho.")
+    visivel: bool = Field(default=True, description="Já aparece.")
+    mesmo_sem_imagem: bool = Field(default=False, description="Deixa a fonte pronta mesmo com a câmera desligada agora.")
+    confirmado: bool = CONFIRM_FIELD
+
+    @property
+    def with_sound(self) -> bool:
+        return not devices.KINDS[self.tipo].image if self.com_som is None else self.com_som
+
+
+async def _ask_device(ctx: ToolCtx, args: PorAparelho) -> tuple[str, str] | None:
+    label = devices.KINDS[args.tipo].label
+    if args.tipo == devices.ADDRESS:
+        ctx.target, what = devices.address(args.endereco_da_camera), label
+    else:
+        device = await devices.choose(ctx.services, args.tipo, args.aparelho)
+        ctx.target, what = device.uuid, f"{label} '{device.name}'"
+    existing, same = await studio.for_device(ctx.services, args.nome, args.tipo, ctx.target)
+    if existing and not same:
+        return ask(f"trocar o aparelho da fonte '{existing.name}', que já existe, por outra {what}. Vale em todas as cenas em que "
+                   "ela está, e a imagem ou o som some por uns segundos")
+    return await _ask_scene(ctx, args.cena, f"pôr '{args.nome}' ({what}){' com som' if args.with_sound else ''}")
+
+
+@tool("por_aparelho_na_cena", title="Pôr câmera, microfone ou janela", permission="cenas_fontes", model=PorAparelho,
+      ask_when=_ask_device,
+      description="Cria numa cena uma fonte nova de um aparelho: webcam, placa de captura, NDI, câmera IP, microfone, som do PC "
+                  "ou de um programa, tela ou janela. Veja antes os nomes em listar_aparelhos. Também troca o aparelho ou o "
+                  "endereço de uma que já existe. Se não chegar imagem, desfaz e diz o que conferir. Na moldura de uma tela, "
+                  "use ordem_camada=0 e ajuste=preencher. Se a cena for uma câmera da rádio, inclua-a depois em "
+                  "escolher_cameras." + MAY_ASK)
+async def por_aparelho_na_cena(ctx: ToolCtx, args: PorAparelho) -> ToolReply:
+    options = {"res_type": 1, "resolution": args.resolucao} if args.resolucao and args.tipo == "camera" else None
+    return await _reply(ctx, await studio.add_device(ctx.services, args.cena, args.nome, args.tipo, ctx.target,
+                                                     args.place(visible=args.visivel), with_sound=args.with_sound,
+                                                     even_dark=args.mesmo_sem_imagem, options=options))
 
 
 class FiltroNaFonte(BaseModel):

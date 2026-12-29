@@ -1,6 +1,6 @@
 [project]
 name = "obs-agente"
-version = "1.1.0"
+version = "1.2.0"
 description = "Controle e automação do OBS da Rádio 93 FM / Hits Prime: serviço 24 horas, painel e MCP."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

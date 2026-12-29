@@ -187,13 +187,14 @@ async def set_art(obs: ObsService, scene: Scene, url: str) -> None:
     await obs.call("SetInputSettings", inputUuid=art.uuid, inputSettings={"url": url}, overlay=True)
 
 
-async def camera_source(obs: ObsService, camera: Scene) -> tuple[str, str]:
-    """uuid e nome do que aparece na janelinha: a imagem da câmera, sem o GC. Sem achar, a cena inteira."""
+async def camera_source(obs: ObsService, camera: Scene, *, dark: bool = False) -> tuple[str, str]:
+    """uuid e nome do que aparece na janelinha: a imagem da câmera, sem o GC. Sem achar, a cena inteira. `dark`: serve também
+    a câmera de que ainda não veio imagem, porque está desligada ou porque é NDI, que só recebe enquanto aparece."""
     role = resolver.camera_role(obs.state, settings_store.roles(), camera)
     chosen = resolver.source_of(obs.state, role.janela) if role else None
     if chosen is None:
-        options = [s for s in await shown_sources(obs, camera.uuid)
-                   if s.source.has_video and s.source.kind not in _NOT_A_CAMERA and s.area > 0]
+        options = [s for s in await shown_sources(obs, camera.uuid, off_screen=False) if s.source.has_video
+                   and s.source.kind not in _NOT_A_CAMERA and (s.area > 0 or (dark and not s.image))]
         chosen = max(options, key=lambda s: s.area).source if options else camera
     return chosen.uuid, chosen.name
 

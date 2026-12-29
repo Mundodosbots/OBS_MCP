@@ -136,7 +136,8 @@ async def capture_image(services: Services, target: str | None = None, *, width:
     if isinstance(shown, Scene) and shown != state.program:
         data, notice = await photo.of_scene(services, shown, width=width)
     else:
-        data, notice = await photo.shot(services, shown, width=width), ""
+        still = photo.shot if isinstance(shown, Scene) else photo.of_source
+        data, notice = await still(services, shown, width=width), ""
     what = "Cena no ar" if shown == state.program else "Cena" if isinstance(shown, Scene) else "Fonte"
     return data, f"{what}: {shown.name}, às {now_local():%H:%M:%S}.{f' {notice}' if notice else ''}"
 

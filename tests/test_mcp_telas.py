@@ -55,6 +55,11 @@ def test_todas_as_de_telas_e_programas_funcionam(agent, pages):  # noqa: F811
     visible = [sim.inputs[i.source].name for i in scene.items if i.transform["positionX"] > -10000]
     assert visible == ["NDI estúdio", "Visual (tela)"]
     use("ajustar_fonte_na_cena", cena="AO VIVO – PRINCIPAL", fonte="NDI", corte_topo=10)
+    sim.devices["monitor_capture"] = [("Monitor 1", "mon1")]
+    assert "Monitor 1" in use("listar_aparelhos", tipo="tela_do_pc")
+    use("obs_live_criar_cena", nome="Tela do PC")
+    use("por_aparelho_na_cena", cena="Tela do PC", nome="Monitor", tipo="tela_do_pc", aparelho="monitor 1")
+    assert sim.input("Monitor").settings == {"monitor_id": "mon1", "capture_cursor": False}
     art = picture_art("Selo")
     use("por_arte_na_cena", cena="AO VIVO – PRINCIPAL", arte_id=art, posicao_x=1700, posicao_y=20, largura=200)
     use("duplicar_cena", cena="AO VIVO – PRINCIPAL", nome="Ensaio")

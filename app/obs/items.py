@@ -54,6 +54,7 @@ class Shown:
 
     source: Source
     area: float
+    image: bool = True  # já chegou alguma imagem dela
 
 
 def _item(data: dict[str, Any]) -> Item:
@@ -91,7 +92,7 @@ async def shown_sources(obs: ObsService, scene_uuid: str, *, off_screen: bool = 
                     nested = "GetGroupSceneItemList" if item.is_group else "GetSceneItemList"
                     await enter(item.uuid, nested, size, (*inside, item.uuid))
             elif source := obs.state.source_by_uuid(item.uuid):
-                found.append(Shown(source, size))
+                found.append(Shown(source, size, bool(item.transform["sourceWidth"])))
 
     await enter(scene_uuid, "GetSceneItemList", 1.0, (scene_uuid,))
     return found

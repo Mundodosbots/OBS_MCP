@@ -34,7 +34,9 @@ KINDS = {  # tipo → (versão atual, capacidades)
     "text_gdiplus": ("text_gdiplus_v3", VIDEO), "browser_source": ("browser_source", VIDEO | AUDIO),
     "ffmpeg_source": ("ffmpeg_source", VIDEO | AUDIO), "dshow_input": ("dshow_input", VIDEO | AUDIO),
     "wasapi_input_capture": ("wasapi_input_capture", AUDIO), "wasapi_output_capture": ("wasapi_output_capture", AUDIO),
-    "ndi_source": ("ndi_source", VIDEO | AUDIO),
+    "ndi_source": ("ndi_source", VIDEO | AUDIO), "monitor_capture": ("monitor_capture", VIDEO),
+    "window_capture": ("window_capture", VIDEO | AUDIO),
+    "wasapi_process_output_capture": ("wasapi_process_output_capture", AUDIO),
 }
 FILTERS = {  # tipo → ajustes que o OBS informa como padrão
     "color_filter_v2": {"brightness": 0.0, "contrast": 0.0, "gamma": 0.0, "hue_shift": 0.0, "opacity": 1.0, "saturation": 0.0},
@@ -44,6 +46,13 @@ FILTERS = {  # tipo → ajustes que o OBS informa como padrão
 }
 MEDIA = "OBS_MEDIA_STATE_"
 OPEN_S = 0.06  # tempo que um vídeo leva para começar
+DEVICES = {  # tipo → ajuste que diz qual é o aparelho
+    "dshow_input": "video_device_id", "wasapi_input_capture": "device_id", "wasapi_output_capture": "device_id",
+    "wasapi_process_output_capture": "window", "monitor_capture": "monitor_id", "window_capture": "window",
+    "ndi_source": "ndi_source_name",
+}
+CONNECT_S = 0.05  # tempo que uma câmera leva para mandar a primeira imagem
+FRAME_S = 0.1  # de um quadro da câmera ao outro
 ASYNC_S = 0.02  # atraso de quem o OBS manda para a fila da interface
 LIST_DELAY_S = 0.05  # tempo em que a lista de cenas ainda traz a que foi apagada: de 15 a 47 ms no OBS
 
@@ -109,6 +118,9 @@ class SimInput:
     removed: bool = False  # apagada por pedido: sai de cada cena só quando ela for desenhada
     filters: list[dict[str, Any]] = field(default_factory=list)
     refreshed: int = 0  # vezes em que apertaram o "Atualizar" da página
+    since: float = 0.0  # quando o aparelho foi escolhido
+    seen: bool = False  # NDI, tela e janela só recebem enquanto aparecem; os outros dois guardam a última imagem
+    drawn: bool = False  # escondida, uma câmera só guarda o quadro que chegar no instante de uma foto
 
 
 @dataclass(frozen=True)
@@ -146,6 +158,10 @@ class SimulatedObs:
         self.sound_log: list[frozenset[str]] = []  # fontes que soaram sem falhar em cada trecho
         self.picture_log: list[str] = []  # cenas que passaram pela tela
         self.flashes: list[str] = []  # fontes que entraram mostrando um quadro antigo
+        self.devices: dict[str, list[tuple[str, str]]] = {}  # tipo → (nome, valor) do que o PC enxerga
+        self.missing_kinds: set[str] = set()  # tipos de um plugin que não está instalado
+        self.online: set[str] = set()  # endereços de câmera IP que respondem
+        self._ndi_found: list[tuple[str, str]] = []
         self.not_ready = False
         self.fail: dict[str, int] = {}  # pedido → código de erro a devolver
         self.collection = "Rádio"
@@ -691,9 +707,10 @@ class SimulatedObs:
         if any(s.name == name for s in (*self.scenes.values(), *self.inputs.values())):
             raise SimError(601, "A source already exists by that input name.")
         kind = next((k for k, (versioned, _caps) in KINDS.items() if d["inputKind"] in (k, versioned)), None)
-        if kind is None:
+        if kind is None or kind in self.missing_kinds:
             raise SimError(605, "Your specified input kind is not supported by OBS.")
         source = self.add_input(name, kind, **(d.get("inputSettings") or {}))
+        source.since = time.monotonic()
         return {"inputUuid": source.uuid, "sceneItemId": self.add_item(scene, source.uuid, d.get("sceneItemEnabled", True)).id}
 
     def r_RemoveInput(self, d: dict) -> None:
@@ -727,8 +744,25 @@ class SimulatedObs:
     def r_SetInputSettings(self, d: dict) -> None:
         source, changed = self._input(d), d["inputSettings"]
         source.settings = {**source.settings, **changed} if d.get("overlay", True) else dict(changed)
+        source.since = time.monotonic()
         if source.kind == "ffmpeg_source":
             self.later(ASYNC_S, lambda: self._apply_file(source))
+
+    def r_GetInputKindList(self, d: dict) -> dict:
+        return {"inputKinds": [kind if d.get("unversioned") else versioned for kind, (versioned, _caps) in KINDS.items()
+                               if kind not in self.missing_kinds]}
+
+    def r_GetInputPropertiesListPropertyItems(self, d: dict) -> dict:
+        source = self._input(d)
+        if DEVICES.get(source.kind) != d["propertyName"]:
+            raise SimError(600, "Unable to find a property by that name.")
+        found = self.devices.get(source.kind, [])
+        if source.kind == "ndi_source":  # responde com o que já sabia e só então procura na rede
+            found, self._ndi_found = self._ndi_found, found
+        items = [{"itemName": name, "itemValue": value, "itemEnabled": True} for name, value in found]
+        if source.kind in ("monitor_capture", "window_capture"):
+            items.insert(0, {"itemName": "[Selecione]", "itemValue": "DUMMY", "itemEnabled": False})
+        return {"propertyItems": items}
 
     def r_PressInputPropertiesButton(self, d: dict) -> None:
         source = self._input(d)
@@ -794,12 +828,37 @@ class SimulatedObs:
     def r_GetSourceScreenshot(self, d: dict) -> dict:
         from PIL import Image, ImageDraw, ImageFont
 
-        source = self._source(d)
-        image = Image.new("RGB", (640, 360), f"#{hashlib.sha256(source.name.encode()).hexdigest()[:6]}")
+        source, now = self._source(d), time.monotonic()
+        cameras = [one for one in map(self.inputs.get, self._expand(source.uuid, ()))
+                   if one.kind in ("dshow_input", "ffmpeg_source")]
+        for one in cameras:
+            showing = self.r_GetSourceActive({"sourceUuid": one.uuid})["videoShowing"]
+            one.drawn = one.drawn or showing or now % FRAME_S < FRAME_S / 3
+        color = f"#{hashlib.sha256(source.name.encode()).hexdigest()[:6]}" if all(one.drawn for one in cameras) else "black"
+        image = Image.new("RGB", (640, 360), color)
         ImageDraw.Draw(image).text((320, 180), source.name, fill="white", anchor="mm", font=ImageFont.load_default(36))
         buffer = io.BytesIO()
         image.save(buffer, "JPEG")
         return {"imageData": "data:image/jpg;base64," + base64.b64encode(buffer.getvalue()).decode()}
+
+    def _has_picture(self, source: SimInput) -> bool:
+        """A imagem já chegou? Até lá, o tamanho da fonte é zero."""
+        if source.kind in ("ndi_source", "window_capture", "monitor_capture"):
+            showing = self.r_GetSourceActive({"sourceUuid": source.uuid})["videoShowing"]
+            source.seen = showing or (source.seen and source.kind != "monitor_capture")
+            return source.seen
+        if source.kind == "ffmpeg_source" and not source.settings.get("is_local_file", True):
+            answers = source.settings.get("input") in self.online
+        elif source.kind == "dshow_input" and self.devices.get(source.kind):
+            answers = source.settings.get("video_device_id") in [value for _name, value in self.devices[source.kind]]
+        else:
+            return True
+        return answers and time.monotonic() - source.since >= CONNECT_S
+
+    def _transform(self, item: SimItem) -> dict[str, Any]:
+        if item.source in self.scenes or self._has_picture(self.inputs[item.source]):
+            return dict(item.transform)
+        return item.transform | {"sourceWidth": 0.0, "sourceHeight": 0.0, "width": 0.0, "height": 0.0}
 
     def r_GetSceneItemList(self, d: dict) -> dict:
         listed = []
@@ -807,7 +866,7 @@ class SimulatedObs:
             source = self.inputs.get(item.source)
             listed.append({
                 "sceneItemId": item.id, "sceneItemIndex": index, "sceneItemEnabled": item.enabled,
-                "sceneItemLocked": item.locked, "sceneItemTransform": item.transform, "sourceUuid": item.source,
+                "sceneItemLocked": item.locked, "sceneItemTransform": self._transform(item), "sourceUuid": item.source,
                 "sceneItemBlendMode": "OBS_BLEND_NORMAL", "inputKind": KINDS[source.kind][0] if source else None,
                 "sourceName": source.name if source else self.scenes[item.source].name,
                 "isGroup": None if source else self.scenes[item.source].is_group,
@@ -846,7 +905,7 @@ class SimulatedObs:
         scene.items.insert(d["sceneItemIndex"], item)
 
     def r_GetSceneItemTransform(self, d: dict) -> dict:
-        return {"sceneItemTransform": dict(self._item(d)[1].transform)}
+        return {"sceneItemTransform": self._transform(self._item(d)[1])}
 
     def r_SetSceneItemTransform(self, d: dict) -> None:
         item, changes = self._item(d)[1], d["sceneItemTransform"]

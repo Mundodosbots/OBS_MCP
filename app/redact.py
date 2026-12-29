@@ -49,7 +49,8 @@ def mask_credentials(text: str, *, own_links: bool = True) -> str:
 
 
 # Campos das configurações de fontes e filtros que guardam segredo, qualquer que seja o valor.
-_SECRET_KEYS = {"key", "stream_key", "streamkey", "password", "passphrase", "passwd", "bearer_token", "token", "secret", "senha"}
+_SECRET_KEYS = {"key", "stream_key", "streamkey", "password", "passphrase", "passwd", "bearer_token", "token", "secret", "senha",
+                "endereco_da_camera"}
 
 
 def mask_data(value: Any, *, own_links: bool = True) -> Any:

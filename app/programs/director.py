@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
+from collections.abc import Callable
+from typing import TYPE_CHECKING, TypeVar
 
 from app import settings_store
 from app.audit import log as audit
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
     from app.services import Services
 
 log = logging.getLogger(__name__)
+T = TypeVar("T")
 
 EVERY_S = 1.0
 
@@ -82,15 +84,15 @@ class Director:
         now = self.services.obs.state.program
         return f"No ar: {now.name}." if now and now != before else ""
 
-    async def forget_changes(self) -> bool:
-        """Depois de alguém mexer no cadastro: se por isso o programa de agora é outro, ele vale, mas a cena do ar fica. Diz
-        se mudou."""
+    async def edit(self, change: Callable[[], T]) -> tuple[T, bool]:
+        """Faz uma mudança no cadastro. Se por ela o programa de agora passa a ser outro, ele vale, mas a cena do ar fica: a
+        volta do vigia espera a mudança terminar. Devolve o resultado dela e se o programa de agora mudou."""
         async with self._looking:
-            program = programs.current().program
+            result, program = change(), programs.current().program
             if (program.id if program else None) == programs.applied():
-                return False
+                return result, False
             await self._began(program, switch="")
-            return True
+            return result, True
 
     # ----------------------------------------------------------------- a troca
     def target(self, state: ObsState, program: Program | None) -> Scene | None:

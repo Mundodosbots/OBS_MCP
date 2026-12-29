@@ -427,6 +427,8 @@ async def test_tirar_e_por_de_volta(services, simulator):
     await studio.from_model(services, "Vitrine", "Tela", HTML)
     await studio.take_out(services, "Vitrine", "Tela")
     assert "Tela" not in {i.name for i in sim.inputs.values()} and service.by_name("Tela")
+    with pytest.raises(ScreenError, match="não está em nenhuma cena.*adicionar_fonte_existente"):
+        await studio.from_model(services, "Outra", "Tela", HTML)
     back = await studio.add_existing(services, "Vitrine", "Tela", Place())
     assert "voltou" in back.text and service.by_name("Tela").source_uuid == sim.input("Tela").uuid
     sim.add_input("Só aqui", "image_source", sim.scene("Vitrine"))

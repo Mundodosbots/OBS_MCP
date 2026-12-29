@@ -127,12 +127,16 @@ está, começa e encerra um programa e desfaz uma mudança.
 | *"Troca a cor do título para branco e me mostra"* | Muda só aquilo. Não gostou? *"Volta como estava."* |
 | *"Cria o programa Feira, terça e quinta das 10h às 11h, com a Ana e a tela da vitrine"* | Ele entra na programação, que aparece nas telas. |
 | *"Cadastra estes três produtos na Feira, com foto e preço"* | Eles se revezam na tela do programa. |
+| *"Que câmeras o OBS enxerga? Põe a da entrada na cena Recepção"* | Ele lista o que está ligado no PC, cria a fonte e mostra a foto. |
 | *"Começa a Feira"*, *"Estende até 11h30"*, *"Encerra"* | Ele pergunta, e com o seu "sim" a cena no ar troca. |
 | *"Mostra uma animação de parabéns por 10 segundos"* | Passa por cima do que está no ar e some sozinha. |
 
 - **Dois modelos prontos.** O do dia a dia, com programação, patrocinadores, música, tempo e WhatsApp, e o da vitrine, com
   produtos, preço, QR Code, apoio e a agenda das próximas semanas. Dá para pedir outra tela do zero: ela é uma página em HTML,
   CSS e JavaScript, com animação, vídeo e fundo transparente.
+- **Câmera e som também pelo chat.** Webcam ou placa de captura, câmera IP, câmera por rede (NDI), microfone, o som do PC ou de um
+  programa, a tela do PC e uma janela. Câmera nova entra com o som desligado, para não dobrar o da rádio. Se de uma webcam ou
+  câmera IP não chegar imagem, nada fica no OBS, e ele diz o que conferir.
 - **A tela se atualiza sozinha.** Relógio, programação, patrocinadores, produtos, música, tempo e letreiro vêm do cadastro:
   mudou o preço lá, mudou na tela. Produtos e convidados podem ter data para entrar e para sair.
 - **Nada se perde.** Cada mudança numa tela vira uma versão, e as últimas 30 ficam guardadas.
@@ -205,7 +209,7 @@ claude mcp add --transport http obs http://localhost:8770/mcp --header "Authoriz
 
 O que dá para pedir: *"O que está no ar?"*, *"Corta para a câmera do lado"*, *"Me mostra a imagem"*, *"A transmissão está
 perdendo quadros?"*, *"Cadastra a Padaria Exemplo com o telefone tal"*, *"Bloqueia essa notícia"*, *"O que entrou no ar ontem?"*,
-*"Quem mexeu na tela hoje?"*. São mais de 80 comandos, e o que não tiver um próprio vai pelo **pedido avançado**, que fala direto
+*"Quem mexeu na tela hoje?"*. São quase 90 comandos, e o que não tiver um próprio vai pelo **pedido avançado**, que fala direto
 com o OBS.
 
 **Fica só no painel, de propósito:** criar usuários e trocar senhas, a senha do OBS, o endereço público e a pasta das cópias.
@@ -266,6 +270,7 @@ arquivo junto.
 | O som ficou dobrado | A mesma fonte está em dois lugares: no OBS, tire a que está em **Configurações → Áudio** ou a que está dentro da cena. |
 | "A imagem no ar não acompanhou a troca de cena" | No OBS, em modo estúdio, clique na engrenagem ao lado das transições e desmarque **Duplicar fontes**. |
 | Depois de um corte rápido ficaram duas imagens misturadas, ou a imagem parou | É um defeito do próprio OBS em cena com transição só dela. Corte de novo para a câmera e, no OBS, com o botão direito na cena, deixe **Sobrepor transição** sem nenhuma escolhida. |
+| A câmera IP não aparece | Fonte **Navegador** não abre câmera IP. Peça no chat: *"Põe a câmera IP na cena tal"*, e passe o endereço dela, que costuma começar com `rtsp://`. |
 | O letreiro não aparece numa câmera nova | Confira se ela está marcada como câmera. O sistema põe o GC nela quando a transmissão parar. Para pôr na hora: GC → **Colocar o GC nas câmeras**. |
 | Um patrocinador nunca entra | Abra o cadastro dele: a situação e o motivo aparecem ali. |
 | A tela do programa não entrou no horário | Em **Telas e programas**, o quadro **Agora** diz o que ela está esperando. |
@@ -288,8 +293,10 @@ dê dois cliques em **DESINSTALAR**, na pasta `D:\OBS-AGENTE\app`; os dados fica
 
 - Não existe senha padrão. A chave secreta é criada em cada instalação, e a pasta dos dados só abre para administradores.
 - O painel nasce fechado: abre só no próprio PC até alguém escolher o contrário.
-- A **chave da transmissão** não passa pelo sistema: nenhuma tela ou ferramenta lê ou troca a chave. As senhas de câmera IP
-  aparecem como `***`.
+- A **chave da transmissão** não passa pelo sistema: nenhuma tela ou ferramenta lê ou troca a chave.
+- O **endereço de uma câmera IP** costuma levar a senha dela. O sistema não o repete em resposta nem na Auditoria, mas ele fica
+  na conversa em que foi escrito e, se a câmera não responder, o próprio OBS o anota no registro dele. Use na câmera um usuário
+  que só assista.
 - A senha do OBS não aparece no painel, nos registros nem nas cópias de segurança.
 - Cinco senhas erradas travam a entrada por 15 minutos.
 - Quem sai da equipe perde o acesso na hora, no painel e no chat, quando o usuário é desativado.
@@ -299,15 +306,16 @@ dê dois cliques em **DESINSTALAR**, na pasta `D:\OBS-AGENTE\app`; os dados fica
 
 ## O que foi testado e o que falta
 
-**Testado** com OBS 32.2.2 no Windows 11, com vídeos no lugar das câmeras e gravando a saída para medir: som contínuo
-durante as entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e
-desligado, operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado e aberto de novo,
-sistema parado e derrubado no meio de uma entrada, um OBS recém-aberto se montando sem nenhum clique e a vinheta conferida
-quadro a quadro. Também só pelo chat, do começo ao fim: criar e mudar telas, programas começando na mão e no horário, patrocinador
-de tantos em tantos minutos, animação por cima e filtro de cor, com uma tela animada em Full HD a 30 quadros por segundo e o
-código dela tentando, sem conseguir, alcançar o painel e o OBS. Além disso, mais de 800 testes automáticos rodam contra um OBS
-simulado, e a instalação, a atualização (também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o
-serviço do Windows, o firewall e as permissões de mentira.
+**Testado** com OBS 32.2.2 no Windows 11, com vídeos no lugar das câmeras e gravando a saída para medir: som contínuo durante as
+entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e desligado,
+operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado e aberto de novo, sistema parado
+e derrubado no meio de uma entrada, um OBS recém-aberto se montando sem nenhum clique e a vinheta conferida quadro a quadro.
+Também só pelo chat, do começo ao fim: criar e mudar telas, programas começando na mão e no horário, patrocinador de tantos em
+tantos minutos, animação por cima e filtro de cor, com uma tela animada em Full HD a 30 quadros por segundo e o código dela
+tentando, sem conseguir, alcançar o painel e o OBS. A câmera IP foi testada com uma de mentira, com senha: imagem e som, senha
+errada e troca de endereço com ela no ar. Além disso, mais de 800 testes automáticos rodam contra um OBS simulado, e a
+instalação, a atualização (também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o serviço do
+Windows, o firewall e as permissões de mentira.
 
 **Já em uso de verdade**, num Windows 11 com o OBS 33.0.3: a instalação, a atualização, notícias e patrocinadores entrando
 sozinhos, e o Claude e o ChatGPT ligados por um túnel.
@@ -318,7 +326,7 @@ sozinhos, e o Claude e o ChatGPT ligados por um túnel.
 - câmera por rede (NDI) dentro da moldura de uma tela;
 - os comandos novos no ChatGPT de verdade: foram usados por um programa que fala do mesmo jeito que ele;
 - o nome da música vindo do programa que toca as músicas, e o tempo vindo do serviço de verdade;
-- webcams e mesa de som de verdade;
+- webcam, câmera IP e mesa de som de verdade;
 - uma transmissão real para YouTube, Facebook ou outro serviço;
 - restaurar e desinstalar com o serviço do Windows de verdade.
 

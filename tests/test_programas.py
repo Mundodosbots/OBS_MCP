@@ -201,6 +201,7 @@ def sim(simulator):
 @pytest.fixture
 async def director(services, sim, clock):
     """Dois programas com tela própria e a troca sozinha ligada. As voltas ficam na mão do teste."""
+    next(task for task in services._tasks._tasks if task.get_name() == "programas").cancel()
     services.director._looking = asyncio.Lock()
     for name in ("TELA MANHÃ", "TELA TARDE"):
         sim.add_scene(name)
@@ -308,10 +309,18 @@ async def test_mexer_no_cadastro_nao_troca_a_cena(services, sim, clock, director
     clock.at("10:00")
     await director.look()
     assert sim.on_screen == "TELA MANHÃ"
-    service.save(service.find("Tarde").id, {"slots": [service.slot(("todos",), "09:30", "14:00")]})
-    assert await director.forget_changes() and not await director.forget_changes()
+    looking = []
+
+    def earlier() -> Program:
+        looking.append(asyncio.create_task(director.look()))  # a volta do vigia cai bem no meio da mudança
+        return service.save(service.find("Tarde").id, {"slots": [service.slot(("todos",), "09:30", "14:00")]})
+
+    changed, other_now = await director.edit(earlier)
+    assert other_now and changed.name == "Tarde"
+    await looking[0]
     await director.look()
-    assert sim.on_screen == "TELA MANHÃ" and service.applied() == service.find("Tarde").id
+    assert sim.on_screen == "TELA MANHÃ" and service.applied() == changed.id
+    assert (await director.edit(lambda: None)) == (None, False)
 
 
 # --------------------------------------------------------- inserções e patrocinadores

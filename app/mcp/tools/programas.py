@@ -92,12 +92,14 @@ async def salvar_programa(ctx: ToolCtx, args: SalvarPrograma) -> dict:
         fields["image_id"] = arts.get_art(args.imagem).id if args.imagem else None
     if not fields:
         raise ProgramError("Diga o que mudar no programa.")
-    program = programs.save(args.id, fields, by=ctx.principal.username)
+    program, other_now = await services.director.edit(lambda: programs.save(args.id, fields, by=ctx.principal.username))
     return {"mensagem": f"Programa '{program.name}' {'atualizado' if before else 'criado'}.",
-            "programa": ops.program_dict(program), "avisos": await _after_change(ctx, program, before, set(given))}
+            "programa": ops.program_dict(program),
+            "avisos": await _after_change(ctx, program, before, set(given), other_now=other_now)}
 
 
-async def _after_change(ctx: ToolCtx, program: Program, before: Program | None, given: set[str]) -> list[str]:
+async def _after_change(ctx: ToolCtx, program: Program, before: Program | None, given: set[str], *,
+                        other_now: bool) -> list[str]:
     """Acerta o que depende do cadastro e diz o que a pessoa precisa saber."""
     services, notes = ctx.services, []
     if services.obs.state.connected and given & {"cena", "padrao", "ativo"}:
@@ -105,7 +107,7 @@ async def _after_change(ctx: ToolCtx, program: Program, before: Program | None, 
         notes += await studio.follow_programs(services, touched)
     if program.active and (others := programs.overlaps(program)):
         notes.append(f"No mesmo horário de {', '.join(others)}: vale sempre o que começou por último.")
-    if await services.director.forget_changes():
+    if other_now:
         now = programs.current().program
         notes.append(f"Com isso, o programa de agora passou a ser '{now.name}'. A cena no ar não mudou: para pôr a dele, use "
                      "iniciar_programa." if now else "Com isso, nenhum programa vale agora.")
@@ -139,8 +141,7 @@ async def remover_programa(ctx: ToolCtx, _args: UmPrograma) -> str:
     program = programs.get(int(ctx.target))
     if program is None:
         raise ProgramError("Esse programa já foi apagado.")
-    programs.remove(program.id)
-    await ctx.services.director.forget_changes()
+    await ctx.services.director.edit(lambda: programs.remove(program.id))
     return f"Programa '{program.name}' apagado. A cena no ar não mudou."
 
 
