@@ -20,6 +20,7 @@ from app.obs import local, resolver, scenes
 from app.obs.client import ObsError
 from app.obs.state import ObsState
 from app.obs.switcher import DRY_CUT
+from app.programs import service as programs
 from app.settings_store import CameraRole, ObsRef
 
 if TYPE_CHECKING:
@@ -139,6 +140,6 @@ class Keeper:
         measured, state = settings_store.sound(), services.obs.state
         if measured.ok or clock - self._measured_at < SOUND_EVERY_S:
             return
-        if state.program in resolver.cameras(state, settings_store.roles()):
+        if state.program in programs.base_scenes(state):
             self._measured_at = clock
             await control.measure_sound(services)

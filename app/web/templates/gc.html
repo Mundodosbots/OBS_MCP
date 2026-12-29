@@ -18,6 +18,7 @@
       </fieldset>
       <fieldset>
         <legend>Cartão do programa</legend>
+        {{ ui.marcar('Usar o nome e o apresentador do programa que está valendo na programação', 'acompanhar_grade', gc.acompanhar_grade) }}
         {{ ui.campo('Programa', 'programa', gc.programa, maxlength=80) }}
         {{ ui.campo('Apresentador', 'apresentador', gc.apresentador, maxlength=80) }}
         {{ ui.campo('Frase', 'frase', gc.frase, maxlength=120) }}

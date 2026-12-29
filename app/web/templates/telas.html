@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui with context %}
+{% block title %}Telas e programas{% endblock %}
+{% set MANDA_PROGRAMA, MANDA_TELA = principal.has('programas'), principal.has('telas') %}
+{% set SEM_CENA = 'a do programa padrão' if programas|selectattr('padrao')|selectattr('cena')|list else 'não troca a cena' %}
+{% block content %}
+<h1>Telas e programas</h1>
+<p class="muted">Para criar ou mudar, peça ao Claude ou ao ChatGPT. Aqui dá para conferir como está, começar um programa e desfazer uma mudança.</p>
+{% if obs_erro %}<div class="flash warn">O OBS não respondeu: {{ obs_erro }}</div>{% endif %}
+
+<section class="card">
+  <div class="title-row">
+    <h2>Agora: {{ agora.nome or 'nenhum programa' }}</h2>
+    {% if MANDA_PROGRAMA and agora.nome %}{{ ui.acao('/telas/programa', 'Encerrar este programa', 'small', 'Encerrar o programa e voltar para o que vem na programação? A cena no ar pode mudar.') }}{% endif %}
+  </div>
+  <dl class="kv">
+    {% if agora.termina %}<dt>Termina</dt><dd>{{ agora.termina }}</dd>{% endif %}
+    {% if agora.proximo %}<dt>Depois</dt><dd>{{ agora.proximo }}</dd>{% endif %}
+    {% if agora.tela_esperando %}<dt>Esperando para entrar</dt><dd>{{ agora.tela_esperando }}</dd>{% endif %}
+    <dt>Troca automática</dt><dd>{{ 'ligada: a cena de cada programa entra no horário dele' if automatica else 'desligada: a cena só muda quando alguém pedir' }}</dd>
+  </dl>
+  {% if MANDA_PROGRAMA %}{{ ui.acao('/telas/automatica', 'Desligar a troca automática' if automatica else 'Ligar a troca automática', 'small', '' if automatica else 'Ligar a troca automática? No horário de cada programa, a cena dele entra no ar sozinha.', {'ligada': '0' if automatica else '1'}) }}{% endif %}
+</section>
+
+<section class="card table-wrap">
+  <h2>Programas</h2>
+  <table class="cards">
+    <tr><th>Programa</th><th>Horários</th><th>Cena</th><th>O que entra nele</th><th></th></tr>
+    {% for p in programas %}
+    <tr>
+      <td><b>{{ p.nome }}</b>{% if p.nome == agora.nome %} <span class="badge live">agora</span>{% endif %}{% if not p.ativo %} <span class="badge">desativado</span>{% endif %}{% if p.padrao %} <span class="badge">padrão</span>{% endif %}{% if p.apresentador %}<br><span class="muted">{{ p.apresentador }}</span>{% endif %}</td>
+      <td class="muted" data-label="Horários">{{ p.horarios or ('quando não há outro' if p.padrao else 'só quando alguém começar') }}</td>
+      <td class="muted" data-label="Cena">{{ p.cena or SEM_CENA }}</td>
+      <td class="muted" data-label="Entra">{{ [('notícias' if p.noticias), ('patrocinadores' if p.patrocinadores), ('%d itens' % p.itens if p.itens)]|select|join(', ') or 'só a tela' }}</td>
+      <td>{% if MANDA_PROGRAMA and p.ativo and p.nome != agora.nome %}{{ ui.acao('/telas/programa', 'Começar agora', 'small', 'Começar este programa agora? A cena dele vai para o ar.', {'programa': p.id}) }}{% endif %}</td>
+    </tr>
+    {% else %}
+    <tr><td colspan="5" class="muted">Nenhum programa cadastrado.</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+<div class="grid two">
+  {% for t in telas %}
+  <section class="card">
+    <h2>{{ t.nome }}{% if t.no_ar %} <span class="badge live">no ar</span>{% endif %}</h2>
+    {% for defeito in t.defeitos %}<div class="flash warn">{{ defeito }}</div>{% endfor %}
+    <dl class="kv">
+      <dt>Cena</dt><dd>{{ t.cenas|join(', ') or 'em nenhuma cena' }}</dd>
+      {% if t.programa %}<dt>Dados de</dt><dd>{{ t.programa }}</dd>{% endif %}
+      {% if t.url %}<dt>Endereço</dt><dd>{{ t.url }}</dd>{% endif %}
+    </dl>
+    {% if t.versoes|length > 1 %}
+    <details>
+      <summary>Versões guardadas</summary>
+      <table>
+        {% for v in t.versoes %}
+        <tr><td>{{ v.number }}</td><td class="muted">{{ fmt(v.created_at) }}{% if v.created_by %} · {{ v.created_by }}{% endif %}{% if v.note %}<br>{{ v.note }}{% endif %}</td>
+          <td>{% if v.number == t.versao %}<span class="badge ok">em uso</span>{% elif MANDA_TELA %}{{ ui.acao('/telas/%d/restaurar' % t.id, 'Voltar para esta', 'small', 'Voltar a tela para a versão %d?%s' % (v.number, ' Ela está no ar.' if t.no_ar else ''), {'versao': v.number}) }}{% endif %}</td></tr>
+        {% endfor %}
+      </table>
+    </details>
+    {% endif %}
+  </section>
+  {% else %}
+  <p class="muted">Nenhuma tela ainda. Peça ao Claude ou ao ChatGPT: "crie a tela da transmissão ao vivo a partir do modelo".</p>
+  {% endfor %}
+</div>
+
+{% if listas %}
+<section class="card table-wrap">
+  <h2>Listas das telas</h2>
+  <table>
+    <tr><th>Lista</th><th>Programa</th><th>Situação</th><th class="right">Itens</th></tr>
+    {% for (lista, programa, situacao), quantos in listas %}<tr><td>{{ lista }}</td><td class="muted">{{ programa }}</td><td class="muted">{{ situacao }}</td><td class="right">{{ quantos }}</td></tr>{% endfor %}
+  </table>
+</section>
+{% endif %}
+{% endblock %}

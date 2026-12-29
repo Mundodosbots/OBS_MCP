@@ -5,7 +5,8 @@ o aviso de troca só chega no fim da transição e nunca chega se ela for interr
 de um esmaecer é ignorado na imagem, embora o OBS diga que trocou; a "substituição de transição" congela a imagem quando
 interrompida; escolher transição tem efeito atrasado; vídeo fora do ar não informa duração; cada coleção de cenas guarda o
 que estava no ar; apagada a cena do ar, entra a vizinha (e a lista ainda mostra a apagada por um instante) ou, no modo
-estúdio, a imagem dela fica sem nenhuma cena no ar; fonte apagada por pedido continua nas cenas que não estão aparecendo.
+estúdio, a imagem dela fica sem nenhuma cena no ar; fonte apagada por pedido continua nas cenas que não estão aparecendo;
+`DuplicateSceneItem` só com o uuid do destino põe a cópia na cena de origem, sem dizer nada.
 """
 
 from __future__ import annotations
@@ -33,6 +34,13 @@ KINDS = {  # tipo → (versão atual, capacidades)
     "text_gdiplus": ("text_gdiplus_v3", VIDEO), "browser_source": ("browser_source", VIDEO | AUDIO),
     "ffmpeg_source": ("ffmpeg_source", VIDEO | AUDIO), "dshow_input": ("dshow_input", VIDEO | AUDIO),
     "wasapi_input_capture": ("wasapi_input_capture", AUDIO), "wasapi_output_capture": ("wasapi_output_capture", AUDIO),
+    "ndi_source": ("ndi_source", VIDEO | AUDIO),
+}
+FILTERS = {  # tipo → ajustes que o OBS informa como padrão
+    "color_filter_v2": {"brightness": 0.0, "contrast": 0.0, "gamma": 0.0, "hue_shift": 0.0, "opacity": 1.0, "saturation": 0.0},
+    "chroma_key_filter_v2": {"key_color_type": "green", "similarity": 400, "smoothness": 80, "spill": 100},
+    "crop_filter": {"relative": True}, "sharpness_filter_v2": {"sharpness": 0.08}, "gain_filter": {"db": 0.0},
+    "noise_suppress_filter_v2": {"method": "rnnoise", "suppress_level": -30},
 }
 MEDIA = "OBS_MEDIA_STATE_"
 OPEN_S = 0.06  # tempo que um vídeo leva para começar
@@ -81,6 +89,7 @@ class SimScene:
     override: tuple[str, int] | None = None
     next_id: int = 1
     is_group: bool = False
+    filters: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -98,6 +107,8 @@ class SimInput:
     opened: str = ""  # arquivo que o OBS está usando: só muda no quadro seguinte ao pedido
     leftover: bool = False  # guarda um quadro antigo, que pisca quando a fonte entrar no ar
     removed: bool = False  # apagada por pedido: sai de cada cena só quando ela for desenhada
+    filters: list[dict[str, Any]] = field(default_factory=list)
+    refreshed: int = 0  # vezes em que apertaram o "Atualizar" da página
 
 
 @dataclass(frozen=True)
@@ -544,6 +555,17 @@ class SimulatedObs:
             raise SimError(601, "A source already exists by that scene name.")
         return {"sceneUuid": self.add_scene(d["sceneName"]).uuid}
 
+    def _rename(self, thing: SimScene | SimInput, name: str) -> None:
+        if any(other.name == name and other is not thing for other in (*self.scenes.values(), *self.inputs.values())):
+            raise SimError(601, "A source already exists by that new name.")
+        thing.name = name
+
+    def r_SetSceneName(self, d: dict) -> None:
+        self._rename(self._scene(d), d["newSceneName"])
+
+    def r_SetInputName(self, d: dict) -> None:
+        self._rename(self._input(d), d["newInputName"])
+
     def r_RemoveScene(self, d: dict) -> None:
         if len(self.scenes) == 1:
             raise SimError(603, "You cannot remove the last scene in the collection.")
@@ -708,6 +730,46 @@ class SimulatedObs:
         if source.kind == "ffmpeg_source":
             self.later(ASYNC_S, lambda: self._apply_file(source))
 
+    def r_PressInputPropertiesButton(self, d: dict) -> None:
+        source = self._input(d)
+        if source.kind != "browser_source" or d["propertyName"] != "refreshnocache":
+            raise SimError(600, "Unable to find a property by that name.")
+        source.refreshed += 1
+
+    # --------------------------------------------------------------- filtros
+    def _filter(self, d: dict) -> tuple[SimScene | SimInput, dict[str, Any]]:
+        source = self._source(d)
+        found = next((f for f in source.filters if f["filterName"] == d["filterName"]), None)
+        if found is None:
+            raise SimError(600, f"No filter was found in the source `{source.name}` with the name `{d['filterName']}`.")
+        return source, found
+
+    def r_GetSourceFilterList(self, d: dict) -> dict:
+        return {"filters": [{**f, "filterIndex": n} for n, f in enumerate(self._source(d).filters)]}
+
+    def r_GetSourceFilterDefaultSettings(self, d: dict) -> dict:
+        if d["filterKind"] not in FILTERS:
+            raise SimError(607)
+        return {"defaultFilterSettings": FILTERS[d["filterKind"]]}
+
+    def r_CreateSourceFilter(self, d: dict) -> None:
+        source = self._source(d)
+        if any(f["filterName"] == d["filterName"] for f in source.filters):
+            raise SimError(601, "A filter already exists by that name.")
+        source.filters.append({"filterName": d["filterName"], "filterKind": d["filterKind"], "filterEnabled": True,
+                               "filterSettings": dict(d.get("filterSettings") or {})})
+
+    def r_SetSourceFilterSettings(self, d: dict) -> None:
+        found = self._filter(d)[1]
+        found["filterSettings"] = {**(found["filterSettings"] if d.get("overlay", True) else {}), **d["filterSettings"]}
+
+    def r_SetSourceFilterEnabled(self, d: dict) -> None:
+        self._filter(d)[1]["filterEnabled"] = d["filterEnabled"]
+
+    def r_RemoveSourceFilter(self, d: dict) -> None:
+        source, found = self._filter(d)
+        source.filters.remove(found)
+
     def r_GetInputMute(self, d: dict) -> dict:
         return {"inputMuted": self._audio(d).muted}
 
@@ -783,8 +845,22 @@ class SimulatedObs:
         scene.items.remove(item)
         scene.items.insert(d["sceneItemIndex"], item)
 
+    def r_GetSceneItemTransform(self, d: dict) -> dict:
+        return {"sceneItemTransform": dict(self._item(d)[1].transform)}
+
     def r_SetSceneItemTransform(self, d: dict) -> None:
-        self._item(d)[1].transform.update(d["sceneItemTransform"])
+        item, changes = self._item(d)[1], d["sceneItemTransform"]
+        for side in ("boundsWidth", "boundsHeight"):
+            if changes.get(side, 1) < 1:
+                raise SimError(402, f"The field value of `{side}` is below the minimum of `1.000000`")
+        item.transform.update(changes)
+
+    def r_DuplicateSceneItem(self, d: dict) -> dict:
+        scene, item = self._item(d)
+        target = self._pick(self.scenes, {"sceneName": d["destinationSceneName"]}, "scene") if "destinationSceneName" in d else scene
+        made = self.add_item(target, item.source, item.enabled)
+        made.locked, made.transform = item.locked, dict(item.transform)
+        return {"sceneItemId": made.id}
 
     def r_GetMediaInputStatus(self, d: dict) -> dict:
         source = self._input(d)

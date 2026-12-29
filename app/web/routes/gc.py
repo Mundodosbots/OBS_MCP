@@ -14,7 +14,8 @@ from app.web.deps import back_to, render, require
 router = APIRouter()
 
 ALLOWED = require("gc")
-SWITCHES, TEXTS = ("visivel", "relogio", "letreiro", "cartao"), ("programa", "apresentador", "frase")
+SWITCHES = ("visivel", "relogio", "letreiro", "cartao", "acompanhar_grade")
+TEXTS = ("programa", "apresentador", "frase")
 
 
 @router.get("/gc")

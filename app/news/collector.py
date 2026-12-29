@@ -175,9 +175,14 @@ def _recent_items() -> list[NewsItem]:
         )
 
 
+def recent(limit: int) -> list[NewsItem]:
+    """As mais novas, para os letreiros."""
+    return _recent_items()[:limit]
+
+
 def headlines(limit: int) -> list[str]:
     """Títulos para o letreiro do GC."""
-    return [item.title for item in _recent_items()[:limit]]
+    return [item.title for item in recent(limit)]
 
 
 def ordered_candidates() -> list[NewsItem]:
@@ -207,21 +212,24 @@ async def resolve_image_url(item: NewsItem) -> str:
     return url
 
 
+def choose_news(news_id: int | None = None) -> tuple[list[NewsItem], str]:
+    """A notícia pedida ou, sem escolher, as da vez, na ordem. Lista vazia vem com o motivo."""
+    if news_id is None:
+        hours = settings_store.automation().noticia_janela_horas
+        return ordered_candidates(), f"nenhuma notícia publicada nas últimas {hours} h"
+    with db_session() as session:
+        item = session.get(NewsItem, news_id)
+    if item is None or item.blocked:
+        return [], "notícia bloqueada" if item else "notícia não encontrada"
+    return [item], ""
+
+
 async def prepare_news(media_dir, news_id: int | None = None) -> tuple[PreparedNews | None, str]:  # noqa: ANN001
     """Escolhe a notícia e baixa a imagem. Devolve (preparada, motivo_se_falhou)."""
     cfg = settings_store.automation()
-    if news_id is not None:
-        with db_session() as session:
-            item = session.get(NewsItem, news_id)
-        if item is None:
-            return None, "notícia não encontrada"
-        if item.blocked:
-            return None, "notícia bloqueada"
-        candidates = [item]
-    else:
-        candidates = ordered_candidates()
+    candidates, reason = choose_news(news_id)
     if not candidates:
-        return None, f"nenhuma notícia publicada nas últimas {cfg.noticia_janela_horas} h"
+        return None, reason
     reasons: list[str] = []
     try:
         async with asyncio.timeout(PREPARE_LIMIT_S):

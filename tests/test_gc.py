@@ -13,6 +13,7 @@ from app.db.models import NewsItem
 from app.db.session import db_session
 from app.obs import layouts, scenes
 from app.obs.gc import EVENT, WIPE_EVENT, GcPublisher
+from app.programs import service as programs
 from app.settings_store import WIPE_COVERS_S, AutomationConfig, GcConfig
 from app.timeutil import now_utc
 from tests.conftest import eventually
@@ -42,6 +43,20 @@ async def test_manda_o_estado_inteiro(obs, simulator):
     sent = last_sent(simulator.sim)
     assert sent["noticias"] == ["Notícia boa"]
     assert (sent["programa"], sent["letreiro"], sent["mostrar"], sent["insercao"]) == ("Manhã Total", False, True, False)
+
+
+async def test_cartao_acompanha_a_programacao(obs, simulator):
+    """Ligado, ele troca com a grade. Sem programa valendo, volta o que foi escrito à mão."""
+    settings_store.save(settings_store.KEY_GC, GcConfig(programa="Escrito à mão", apresentador="Ana", frase="Bom dia"))
+    feira = programs.save(None, {"name": "Feira", "presenter": "Bia", "is_default": True})
+    gc = GcPublisher(obs)
+    for follows, active, expected in ((False, True, ("Escrito à mão", "Ana")), (True, True, ("Feira", "Bia")),
+                                      (True, False, ("Escrito à mão", "Ana"))):
+        settings_store.save(settings_store.KEY_GC, settings_store.gc().model_copy(update={"acompanhar_grade": follows}))
+        programs.save(feira.id, {"active": active})
+        await gc.publish()
+        sent = last_sent(simulator.sim)
+        assert (sent["programa"], sent["apresentador"], sent["frase"]) == (*expected, "Bom dia")
 
 
 async def test_cartao_sai_da_frente_so_durante_a_insercao_e_se_configurado(obs, simulator):

@@ -59,13 +59,16 @@ async def list_steps(services: Services) -> list[Step]:
 
 
 def _sponsors() -> Step:
-    title, active, ready = "Patrocinador cadastrado", sponsors.list_sponsors(active_only=True), sponsors.eligible_sponsors()
+    title, active = "Patrocinador cadastrado", sponsors.list_sponsors(active_only=True)
     if not active:
         return Step(title, False, "Sem patrocinador, só as notícias entram.",
                     [Action("Cadastrar", "/patrocinadores/novo", "patrocinadores", link=True)])
-    out = [f"{s.name} ({sponsor_status(s)})" for s in active if s.id not in {sponsor.id for sponsor in ready}]
-    text = f"{len(ready)} no rodízio." if ready else "Nenhum pode entrar ainda."
-    return Step(title, bool(ready), f"{text} Fora do rodízio: {', '.join(out)}." if out else text,
+    cards, now = [s for s in active if not s.on_full], {s.id for s in sponsors.eligible_sponsors()}
+    ready = [s for s in active if s.on_full and (s.id in now or sponsor_status(s) == "ok")]  # ok: só não é deste programa
+    out = [f"{s.name} ({sponsor_status(s)})" for s in active if s.on_full and s not in ready]
+    text = " ".join([f"{len(ready)} no rodízio."] * bool(ready) + [f"{len(cards)} só nos cards das telas."] * bool(cards))
+    text = text or "Nenhum pode entrar ainda."
+    return Step(title, bool(ready or cards), f"{text} Fora do rodízio: {', '.join(out)}." if out else text,
                 [Action("Ver", "/patrocinadores", "patrocinadores", link=True)] if out else [])
 
 

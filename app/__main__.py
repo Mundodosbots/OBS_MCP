@@ -65,7 +65,8 @@ def serve(args: argparse.Namespace) -> None:
     import uvicorn
 
     settings = get_settings()
-    uvicorn.run("app.main:create_app", factory=True, host=args.host or settings.host, port=args.port or settings.port,
+    settings.port = args.port or settings.port  # vai no endereço das telas e do GC que o OBS abre
+    uvicorn.run("app.main:create_app", factory=True, host=args.host or settings.host, port=settings.port,
                 proxy_headers=True, forwarded_allow_ips=settings.forwarded_allow_ips,
                 log_config=None,  # os avisos e erros do servidor vão para o mesmo log do sistema
                 log_level=settings.log_level.lower(), access_log=False, timeout_graceful_shutdown=SHUTDOWN_S)

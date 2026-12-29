@@ -27,8 +27,9 @@ from app.auth.permissions import (
     grantable,
     permissions_for,
 )
-from app.db.models import AuditLog, OAuthClient, OAuthToken, PersonalToken, User
+from app.db.models import OAuthClient, OAuthToken, PersonalToken, User
 from app.db.session import db_session
+from app.mcp.registry import only_look
 from app.sponsors import service as sponsors
 from app.timeutil import now_local, now_utc
 from app.urls import mcp_resource
@@ -268,14 +269,7 @@ async def token_revoke(token_id: int, request: Request, principal: Principal = D
 async def audit_page(request: Request, _p: Principal = Depends(HISTORY)) -> Response:
     q = {name: value.strip() for name, value in request.query_params.items() if value.strip()}
     page = number(q.get("pagina")) or 1
-    query = select(AuditLog).order_by(AuditLog.id.desc())
-    for name, column in (("origem", AuditLog.source), ("resultado", AuditLog.result)):
-        if name in q:
-            query = query.where(column == q[name])
-    if "usuario" in q:
-        query = query.where(AuditLog.username == q["usuario"].lower())
-    if "acao" in q:
-        query = query.where(AuditLog.action.contains(q["acao"], autoescape=True))
-    with db_session() as session:
-        rows = list(session.scalars(query.offset((page - 1) * AUDIT_PAGE).limit(AUDIT_PAGE + 1)))
+    rows = ops.audit_history(AUDIT_PAGE + 1, offset=(page - 1) * AUDIT_PAGE, user=q.get("usuario", ""), action=q.get("acao", ""),
+                             source=q.get("origem", ""), result=q.get("resultado", ""),
+                             skip=only_look() if q.get("mostrar") == "mudancas" else ())
     return render(request, "auditoria.html", rows=rows[:AUDIT_PAGE], tem_mais=len(rows) > AUDIT_PAGE, pagina=page, filtros=q)

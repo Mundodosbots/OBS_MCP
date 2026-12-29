@@ -22,9 +22,12 @@ from app.db.session import db_session
 from app.main import MAX_BODY
 from app.obs import scenes
 from app.obs.state import ObsState
+from app.programs import service as programs
+from app.screens import service as screens
+from app.screens import studio
 from app.sponsors import service as sponsors
 from app.timeutil import now_local, now_utc
-from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema
+from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema, telas
 from tests.conftest import (
     SENHA_OBS,
     SENHA_TESTE,
@@ -37,7 +40,7 @@ from tests.conftest import (
     prepare_obs,
 )
 
-PAGES = ["/", "/controle", "/gc", "/noticias", "/patrocinadores", "/patrocinadores/novo", "/patrocinadores/1", "/artes",
+PAGES = ["/", "/controle", "/telas", "/gc", "/noticias", "/patrocinadores", "/patrocinadores/novo", "/patrocinadores/1", "/artes",
          "/automacao", "/exibicoes", "/usuarios", "/usuarios/1", "/usuarios/2", "/tokens", "/auditoria", "/sistema", "/conta",
          "/painel/estado", "/painel/automacao", "/painel/primeiros-passos", "/sistema/copia"]
 MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
@@ -189,7 +192,7 @@ def test_aviso_vem_do_sistema_e_nao_do_endereco(panel):
 
 
 # ---------------------------------------------------------------- permissões
-PANEL = (admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema)
+PANEL = (admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema, telas)
 FREE = {"/", "/login", "/sair", "/conta", "/conta/senha", "/painel/primeira-pagina"}
 
 
@@ -415,6 +418,14 @@ def test_primeiros_passos_nao_dizem_que_esta_certo_o_que_nao_esta(panel):
     sponsors.create_sponsor({"name": "Mercado Exemplo", "material_type": "card"})
     done, words = step("Patrocinador cadastrado")
     assert done and words.startswith("1 no rodízio. Fora do rodízio: Padaria")
+    other = programs.save(None, {"name": "Outro programa", "slots": []})
+    sponsors.create_sponsor({"name": "Só no outro", "material_type": "card", "program_ids": [other.id], "gap_min": 15})
+    sponsors.create_sponsor({"name": "Só no card", "on_full": False})
+    assert step("Patrocinador cadastrado")[1].startswith("2 no rodízio. 1 só nos cards das telas. Fora do rodízio: Padaria")
+    rows = {row.a.get_text(): row.get_text(" ", strip=True) for row in
+            BeautifulSoup(panel.get("/patrocinadores").text, "html.parser").select("table tr") if row.a}
+    assert "só em Outro programa" in rows["Só no outro"] and "a cada 15 min" in rows["Só no outro"]
+    assert "só nos cards" in rows["Só no card"] and "no rodízio" not in rows["Só no card"]
 
     engine = panel.services.engine
     act(panel, "/automacao/ligar")
@@ -454,6 +465,50 @@ def test_trocar_as_cameras_pede_nova_medicao_do_som(panel):
     assert "Som no ar" not in panel.get("/painel/primeiros-passos").text
 
 
+# ------------------------------------------------------------ telas e programas
+@pytest.fixture
+def shown(panel, pages):
+    """Uma tela no ar com duas versões, e dois programas com cena."""
+    prepare_obs(panel)
+    for name in ("Ao vivo", "Feira"):
+        panel.portal.call(studio.create_scene, panel.services, name)
+        scene = panel.sim.scene(name)
+        programs.save(None, {"name": name, "scene_uuid": scene.uuid, "scene_name": name, "is_default": name == "Ao vivo"})
+    panel.portal.call(lambda: studio.create_screen(panel.services, "Feira", "Vitrine", studio.Place(),
+                                                   checked=screens.check("<h1>primeira</h1>"), by="diretora"))
+    panel.portal.call(lambda: studio.rewrite(panel.services, screens.by_name("Vitrine"),
+                                             checked=screens.check("<h1>segunda</h1>"), note="cor nova"))
+    return panel
+
+
+def test_programas_e_telas_pelo_painel(shown):
+    page = text(shown.get("/telas").text)
+    assert "Agora: Ao vivo" in page and "Vitrine" in page and "cor nova" in page and "segunda" not in page
+    feira = programs.find("Feira").id
+    assert act(shown, "/telas/programa", {"programa": feira}).startswith("ok: Programa 'Feira' valendo")
+    assert shown.sim.on_screen == "Feira" and "Agora: Feira" in text(shown.get("/telas").text)
+    assert act(shown, "/telas/programa").startswith("ok: 'Feira' encerrado. Agora vale 'Ao vivo'.")
+    assert shown.sim.on_screen == "Ao vivo"
+    for on in (True, False):
+        assert act(shown, "/telas/automatica", {"ligada": str(int(on))}).startswith("ok")
+        assert settings_store.programs().troca_automatica is on
+    screen = screens.by_name("Vitrine")
+    assert act(shown, f"/telas/{screen.id}/restaurar", {"versao": "1"}).startswith("ok")
+    assert "primeira" in screens.html_of(screens.by_name("Vitrine")) and screens.by_name("Vitrine").version == 3
+    assert act(shown, "/telas/99/restaurar", {"versao": "1"}).startswith("erro")
+    assert [row.result for row in audited("restaurar_tela")] == ["ok", "erro"]
+
+
+def test_quem_cuida_dos_programas_nao_mexe_nas_telas(shown):
+    make_user("produtora", "operador", ["programas"])
+    shown.cookies.clear()
+    login(shown, "produtora")
+    page = shown.get("/telas").text
+    assert "Começar agora" in page and "Voltar para esta" not in page
+    csrf = csrf_from(shown.get("/conta").text)
+    assert shown.post("/telas/1/restaurar", data={"csrf": csrf, "versao": "1"}).status_code == 403
+
+
 # ------------------------------------------------------------------------ GC
 def test_gc_pelo_painel(panel):
     prepare_obs(panel)
@@ -486,7 +541,7 @@ def test_noticias_pelo_painel(panel):
 def test_cadastro_de_patrocinador_com_arquivo(panel, env):
     page = panel.post("/patrocinadores/novo", data={
         "csrf": csrf_from(panel.get("/conta").text), "nome": "Ótica Exemplo", "tipo_material": "arquivo", "ativo": "1",
-        "duracao_s": "7,5", "validade_inicio": "2026-12-01"})
+        "duracao_s": "7,5", "validade_inicio": "2026-12-01", "no_card": "1", "tela_cheia": "1"})
     assert re.fullmatch(r"/patrocinadores/\d+", page.url.path) and "Agora envie o vídeo ou a imagem" in page.text
     sponsor = sponsors.list_sponsors()[0]
     assert sponsor.duration_s == 7.5 and str(sponsor.valid_from) == "2026-12-01"
@@ -510,6 +565,27 @@ def test_cadastro_com_erro_volta_preenchido(panel):
         "telefone": "(66) 3500-0000"})
     assert 'role="alert"' in page.text and "Mercado Exemplo" in page.text and "(66) 3500-0000" in page.text
     assert sponsors.list_sponsors() == []
+
+
+def test_onde_o_patrocinador_aparece_pelo_painel(panel):
+    feira, manha = (programs.save(None, {"name": name}).id for name in ("Feira", "Manhã"))
+    fields = {"csrf": csrf_from(panel.get("/conta").text), "nome": "Mercado Exemplo", "tipo_material": "card", "ativo": "1",
+              "nivel": "master", "programas": [str(feira)]}
+    page = panel.post("/patrocinadores/novo", data=fields)  # nem card nem tela cheia: volta com o que já estava marcado
+    assert "Escolha onde o patrocinador aparece" in page.text
+    again = form_of(page.text, "/patrocinadores/novo")
+    assert again["programas"] == [str(feira)] and again["nivel"] == ["master"] and "no_card" not in again
+    back = panel.post("/patrocinadores/novo", data=fields | {"tela_cheia": "1", "a_cada_min": "15"}).url.path
+    sponsor = sponsors.list_sponsors()[0]
+    where = (sponsor.level, sponsor.on_card, sponsor.on_full, sponsor.program_ids, sponsor.gap_min)
+    assert where == ("master", False, True, [feira], 15)
+    form = form_of(panel.get(back).text, back)
+    assert act(panel, back, form).startswith("ok")  # salvar sem mexer não muda nada
+    sponsor = sponsors.get_sponsor(sponsor.id)
+    assert (sponsor.level, sponsor.on_card, sponsor.on_full, sponsor.program_ids, sponsor.gap_min) == where
+    act(panel, back, form | {"no_card": "1", "programas": [str(feira), str(manha)], "a_cada_min": ""})
+    sponsor = sponsors.get_sponsor(sponsor.id)
+    assert (sponsor.on_card, sponsor.program_ids, sponsor.gap_min) == (True, [feira, manha], None)
 
 
 def test_arquivo_de_patrocinador_grande_demais(panel, monkeypatch):

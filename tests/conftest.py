@@ -168,6 +168,15 @@ async def services(sim_env, env, no_internet):
     await running.stop()
 
 
+@pytest.fixture
+def pages(monkeypatch):
+    """As telas em HTML respondem na hora, como se o navegador do OBS estivesse aberto nelas."""
+    async def painted(_self, _screens, **_options) -> bool:
+        return True
+
+    monkeypatch.setattr("app.screens.watch.Screens.painted", painted)
+
+
 def choose_cameras() -> None:
     from app import settings_store
     from app.settings_store import CameraRole, ObsRef, RolesConfig

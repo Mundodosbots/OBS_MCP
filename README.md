@@ -1,22 +1,26 @@
 # OBS Agente
 
-Programa que cuida do OBS Studio de uma rádio que transmite em vídeo. Roda no mesmo PC do OBS, 24 horas por dia, e faz três
-coisas:
+Programa que cuida do OBS Studio de uma rádio que transmite em vídeo. Roda no mesmo PC do OBS, 24 horas por dia, e tem quatro
+partes:
 
 - **Modo automático.** De tempos em tempos põe no ar uma notícia do site da rádio (foto, título e a câmera numa janelinha) e
   um patrocinador, e volta para a câmera. O som da rádio não para, e nenhuma IA decide o que entra: os horários são os que
   você escolher.
+- **Telas e programas.** A tela da transmissão, com a câmera, o relógio, a programação do dia, os patrocinadores se revezando e
+  o letreiro. Cada programa pode ter a sua, com os patrocinadores dele, e entrar no horário.
+- **Claude e ChatGPT.** Ligados ao sistema, eles operam o OBS pela conversa e montam as telas, as artes e a programação. Dá
+  para trabalhar sem abrir o OBS nem o painel.
 - **Painel.** Uma página no navegador, no PC ou no celular, para ligar e desligar o automático, trocar de câmera, cadastrar
-  patrocinadores e ver tudo o que foi ao ar.
-- **Claude.** Ligado ao sistema, o Claude opera o OBS pela conversa e monta as artes dos patrocinadores.
+  patrocinadores e ver tudo o que foi ao ar e quem fez o quê.
 
 Feito para a Rádio 93 FM / Hits Prime, de Sinop (MT). Quem quer só conversar com o OBS pelo Claude, sem painel e sem
 automático, pode começar pela [extensão](extensao/README.md): um arquivo só, que o próprio Claude instala.
 
 **Nesta página:** [Instalar](#instalar-no-pc-do-obs) · [Primeiros passos](#primeiros-passos) · [Dia a dia](#no-dia-a-dia) ·
-[Modo automático](#como-o-modo-automático-funciona) · [Patrocinadores](#patrocinadores-e-artes) ·
-[Ligar o Claude](#ligar-o-claude) · [Celular e acesso de fora](#abrir-no-celular-e-fora-da-rádio) ·
-[Atualizar](#atualizar) · [Cópia de segurança](#cópia-de-segurança) · [Se der errado](#se-der-errado) ·
+[Modo automático](#como-o-modo-automático-funciona) · [Telas e programas](#telas-e-programas) ·
+[Patrocinadores](#patrocinadores-e-artes) · [Ligar o Claude ou o ChatGPT](#ligar-o-claude-ou-o-chatgpt) ·
+[Celular e acesso de fora](#abrir-no-celular-e-fora-da-rádio) · [Atualizar](#atualizar) ·
+[Cópia de segurança](#cópia-de-segurança) · [Se der errado](#se-der-errado) · [Segurança](#segurança) ·
 [O que foi testado](#o-que-foi-testado-e-o-que-falta) · [Para programadores](#para-quem-mexe-no-código)
 
 ## Instalar no PC do OBS
@@ -80,12 +84,14 @@ O **Início** do painel mostra uma lista do que falta, com o botão que resolve 
 - **LIGAR** e **DESLIGAR** valem só para o modo automático. O painel nunca começa nem para a transmissão sozinho.
 - **PÂNICO** tira do ar o que o sistema colocou, volta para a câmera padrão e desliga o automático. A transmissão não para.
 - **Trocar de cena direto no OBS pausa o automático**, porque quem está na mesa manda. Ele volta sozinho depois de 5 minutos
-  sem ninguém mexer, ou na hora, pelo LIGAR. Trocar de câmera pelo painel ou pelo Claude não pausa.
-- **Mudou o programa?** Em **GC**, troque o nome, o apresentador e a frase do cartão.
+  sem ninguém mexer, ou na hora, pelo LIGAR. Trocar de câmera pelo painel ou pelo chat não pausa.
+- **Mudou o programa?** Em **GC**, troque o nome, o apresentador e a frase do cartão. Com a programação cadastrada, dá para
+  marcar ali que ele use o programa que está valendo, e aí troca sozinho.
 - **Notícia que não deve entrar:** em **Notícias**, use **Bloquear**.
 - **Prestar contas ao patrocinador:** em **Exibições**, escolha o período e baixe a planilha.
-- **Uma pessoa, um usuário.** Em **Usuários**, crie um para cada um e marque só o que ele pode fazer. **Auditoria** mostra quem
-  fez o quê.
+- **Uma pessoa, um usuário.** Em **Usuários**, crie um para cada um. Admin pode quase tudo; para Operador, marque só o que ele
+  pode fazer. **Auditoria** mostra quem fez o quê, pelo painel e pelo chat. Em **Mostrar**, dá para tirar da lista quem só
+  consultou.
 
 ## Como o modo automático funciona
 
@@ -106,7 +112,44 @@ Tudo isto se muda na tela **Automação**.
 - Se o serviço ou o PC reiniciar com algo no ar, ele volta para a câmera assim que abre. O automático fica desligado, a não
   ser que esteja marcada a opção **O sistema ou o PC reiniciou: voltar a ligar sozinho**.
 
+## Telas e programas
+
+Uma **tela** é a arte inteira da transmissão: a câmera numa moldura e, em volta, relógio, programação do dia, patrocinadores,
+música, contatos e letreiro. Um **programa** tem nome, apresentador, dias e horários e, se você quiser, uma tela só dele e a
+lista de patrocinadores que entram nele.
+
+Tudo se monta conversando com o [Claude ou o ChatGPT](#ligar-o-claude-ou-o-chatgpt). No painel, **Telas e programas** mostra como
+está, começa e encerra um programa e desfaz uma mudança.
+
+| Peça assim | O que acontece |
+|---|---|
+| *"Cria a tela da transmissão ao vivo a partir do modelo, com a CAM 1"* | Nasce uma cena nova, fora do ar, e ele mostra a foto. |
+| *"Troca a cor do título para branco e me mostra"* | Muda só aquilo. Não gostou? *"Volta como estava."* |
+| *"Cria o programa Feira, terça e quinta das 10h às 11h, com a Ana e a tela da vitrine"* | Ele entra na programação, que aparece nas telas. |
+| *"Cadastra estes três produtos na Feira, com foto e preço"* | Eles se revezam na tela do programa. |
+| *"Começa a Feira"*, *"Estende até 11h30"*, *"Encerra"* | Ele pergunta, e com o seu "sim" a cena no ar troca. |
+| *"Mostra uma animação de parabéns por 10 segundos"* | Passa por cima do que está no ar e some sozinha. |
+
+- **Dois modelos prontos.** O do dia a dia, com programação, patrocinadores, música, tempo e WhatsApp, e o da vitrine, com
+  produtos, preço, QR Code, apoio e a agenda das próximas semanas. Dá para pedir outra tela do zero: ela é uma página em HTML,
+  CSS e JavaScript, com animação, vídeo e fundo transparente.
+- **A tela se atualiza sozinha.** Relógio, programação, patrocinadores, produtos, música, tempo e letreiro vêm do cadastro:
+  mudou o preço lá, mudou na tela. Produtos e convidados podem ter data para entrar e para sair.
+- **Nada se perde.** Cada mudança numa tela vira uma versão, e as últimas 30 ficam guardadas.
+- **A troca no horário nasce desligada.** Ligada, a tela de cada programa entra sozinha quando ele começa, desde que o modo
+  automático também esteja ligado. Ela espera a notícia ou o patrocinador que estiver no ar e respeita quem mexeu no OBS.
+- **Nome da música.** Precisa vir de algum lugar: o arquivo de texto que o programa de músicas grava, o endereço do servidor de
+  áudio, um link por onde outro sistema avisa, ou o próprio chat. Sem novidade por 10 minutos, a tela esconde o nome.
+- **Tempo.** Vem do [instituto de meteorologia da Noruega](https://api.met.no/), de graça. Ele exige um contato da rádio (site ou
+  e-mail) e o crédito na tela, e por isso fica desligado até alguém informar o contato.
+
 ## Patrocinadores e artes
+
+Cada patrocinador aparece de um jeito ou dos dois: nos **cards das telas**, que se revezam o tempo todo, e em **tela cheia**, no
+rodízio do modo automático ou de tantos em tantos minutos. Também dá para escolher em que programas ele entra. Fica tudo no
+cadastro dele, em **Onde aparece**, ou no chat: *"Põe a Padaria Exemplo em tela cheia a cada 15 minutos, mas só na Feira."*
+
+Em tela cheia pode entrar:
 
 | O que aparece | Quando usar |
 |---|---|
@@ -114,26 +157,44 @@ Tudo isto se muda na tela **Automação**.
 | **Card animado** | O cliente só tem o logo, o telefone e o Instagram. |
 | **Cena que já existe no OBS** | O operador montou a arte no próprio OBS. Se faltar o som da rádio nela, o painel avisa e oferece o conserto. |
 
-**Arte feita pelo Claude.** Com o Claude [ligado ao sistema](#ligar-o-claude), peça assim: *"Faça uma arte para o Mercado
-Exemplo, 30% de desconto até sábado. Vou mandar a foto e o logo."* Ele responde com um link para enviar os arquivos pelo
-celular (vale 60 minutos e não pede senha), mostra como ficou e só entrega ao patrocinador depois do seu "sim". A foto anexada
-na conversa não chega até aqui: use o link.
+**Arte feita no chat.** Com o [Claude ou o ChatGPT](#ligar-o-claude-ou-o-chatgpt) ligado, peça assim: *"Faça uma arte para o
+Mercado Exemplo, 30% de desconto até sábado. Vou mandar a foto e o logo."* Ele responde com um link para enviar os arquivos pelo
+celular (vale 60 minutos e 10 arquivos, e não pede senha), mostra como ficou e só entrega ao patrocinador depois do seu "sim".
+
+- **No Claude**, a foto anexada na conversa não chega até aqui: use o link.
+- **No ChatGPT**, o anexo pode entrar direto. A imagem que ele mesmo desenhou não vem sozinha: baixe e anexe, ou mande pelo link.
 
 Limites: 95 MB por arquivo, 30 MB por imagem. Foto HEIC do iPhone não é aceita: envie em JPG.
 
-## Ligar o Claude
+## Ligar o Claude ou o ChatGPT
 
-O Claude faz o que o seu usuário pode fazer, e pergunta antes de começar ou parar a transmissão ou a gravação, ligar o
-automático, trocar a arte de um patrocinador e apagar cenas ou fontes.
+O chat pode o mesmo que o seu usuário. Cadastro, e o que é novo e ainda está fora do ar, ele faz direto. Antes de começar ou parar
+a transmissão ou a gravação, começar um programa, ligar o automático, mudar uma tela que está no ar e apagar qualquer coisa, ele
+pergunta e espera o seu "sim". Com a transmissão ou a gravação ligada, pergunta também antes de trocar de câmera e de mexer no que
+está aparecendo. **PÂNICO** e desligar o automático nunca perguntam, para não atrasar uma emergência. Tudo fica na **Auditoria**.
 
-**No site e no aplicativo do Claude.** O painel precisa de um [endereço público](#abrir-no-celular-e-fora-da-rádio) com https.
+O painel precisa de um [endereço público](#abrir-no-celular-e-fora-da-rádio) com https. Em **Tokens**, copie o endereço do quadro
+**Claude e ChatGPT** (termina em `/mcp`).
 
-1. No painel, abra **Tokens** e copie o endereço do quadro **Claude** (termina em `/mcp`).
-2. No Claude, abra **Configurações → Conectores → Adicionar conector personalizado** e cole o endereço. Se ele pedir ID e
-   segredo do cliente, deixe em branco.
-3. Abre a tela de entrada do painel. Entre com o seu usuário e clique em **Permitir**.
+**No Claude**, no site ou no aplicativo:
 
-Para desligar: **Tokens → Ligados agora → Desligar**.
+1. Abra **Configurações → Conectores → Adicionar conector personalizado** e cole o endereço. Se ele pedir ID e segredo do
+   cliente, deixe em branco.
+2. Abre a tela de entrada do painel. Entre com o seu usuário e clique em **Permitir**.
+
+**No ChatGPT**, só pelo site, e não pelo aplicativo do celular. A OpenAI só garante que ele possa mexer num sistema como este nos
+planos [Business, Enterprise e Edu](https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt).
+
+1. Abra [chatgpt.com/plugins](https://chatgpt.com/plugins), clique no **+** e em **Add custom MCP server**. Dê um nome, cole o
+   endereço em **Connection** e crie.
+2. Entre com o seu usuário na tela do painel e clique em **Permitir**.
+3. Para saber se ele pode mexer, peça um link para enviar uma imagem: não muda nada, e só funciona se ele puder.
+
+**Depois de atualizar o sistema**, o chat precisa conhecer os comandos novos. No ChatGPT, abra a conexão em
+[chatgpt.com/plugins](https://chatgpt.com/plugins), clique em **Refresh** e comece uma conversa nova (numa conta de empresa, quem
+faz isso é o administrador dela). No Claude, comece uma conversa nova; se os comandos não aparecerem, desligue e ligue o conector.
+
+Para tirar o acesso: **Tokens → Ligados agora → Desligar**.
 
 **No Claude Code ou em outro programa deste PC.** Não precisa de endereço público. Em **Tokens**, crie um token (ele aparece uma
 vez só) e use o endereço `http://localhost:8770/mcp`:
@@ -143,7 +204,11 @@ claude mcp add --transport http obs http://localhost:8770/mcp --header "Authoriz
 ```
 
 O que dá para pedir: *"O que está no ar?"*, *"Corta para a câmera do lado"*, *"Me mostra a imagem"*, *"A transmissão está
-perdendo quadros?"*, *"Cadastra a Padaria Exemplo com o telefone tal"*, *"Bloqueia essa notícia"*, *"O que entrou no ar ontem?"*.
+perdendo quadros?"*, *"Cadastra a Padaria Exemplo com o telefone tal"*, *"Bloqueia essa notícia"*, *"O que entrou no ar ontem?"*,
+*"Quem mexeu na tela hoje?"*. São mais de 80 comandos, e o que não tiver um próprio vai pelo **pedido avançado**, que fala direto
+com o OBS.
+
+**Fica só no painel, de propósito:** criar usuários e trocar senhas, a senha do OBS, o endereço público e a pasta das cópias.
 
 ## Abrir no celular e fora da rádio
 
@@ -169,10 +234,12 @@ programa. Se algo falhar no meio, a versão de antes volta sozinha, com os mesmo
 resolva e abra de novo. A transmissão não para, porque quem transmite é o OBS, mas o automático fica cerca de um minuto fora.
 Se ele estiver em uso, o script pergunta antes.
 
+Usa o Claude ou o ChatGPT? Veja como eles [conhecem os comandos novos](#ligar-o-claude-ou-o-chatgpt).
+
 ## Cópia de segurança
 
-Sai sozinha todo dia de madrugada: usuários, patrocinadores, configurações, histórico, artes e vídeos. Ficam os últimos 14
-dias.
+Sai sozinha todo dia de madrugada: usuários, patrocinadores, telas, programas, configurações, histórico, artes e vídeos. Ficam
+os últimos 14 dias.
 
 **Faça isto hoje:** em **Sistema → Cópia de segurança**, escolha uma segunda pasta **em outro disco** (um HD externo sempre
 ligado ou uma pasta sincronizada com a nuvem). Sem ela, se o disco do PC queimar, as cópias vão junto.
@@ -201,6 +268,8 @@ arquivo junto.
 | Depois de um corte rápido ficaram duas imagens misturadas, ou a imagem parou | É um defeito do próprio OBS em cena com transição só dela. Corte de novo para a câmera e, no OBS, com o botão direito na cena, deixe **Sobrepor transição** sem nenhuma escolhida. |
 | O letreiro não aparece numa câmera nova | Confira se ela está marcada como câmera. O sistema põe o GC nela quando a transmissão parar. Para pôr na hora: GC → **Colocar o GC nas câmeras**. |
 | Um patrocinador nunca entra | Abra o cadastro dele: a situação e o motivo aparecem ali. |
+| A tela do programa não entrou no horário | Em **Telas e programas**, o quadro **Agora** diz o que ela está esperando. |
+| Falta alguma coisa numa tela | Em **Telas e programas**, o quadro dela mostra o defeito que o OBS viu. Para voltar ao que era: **Versões guardadas → Voltar para esta**. |
 | Esqueceu a senha do painel | Outro administrador troca em **Usuários**. Se não houver outro, use o comando abaixo. |
 | Outra coisa | O motivo costuma estar em **Início → Eventos recentes** ou no arquivo `D:\OBS-AGENTE\data\logs\app.log` (o Windows pede para confirmar antes de abrir a pasta). |
 
@@ -223,7 +292,10 @@ dê dois cliques em **DESINSTALAR**, na pasta `D:\OBS-AGENTE\app`; os dados fica
   aparecem como `***`.
 - A senha do OBS não aparece no painel, nos registros nem nas cópias de segurança.
 - Cinco senhas erradas travam a entrada por 15 minutos.
-- Quem sai da equipe perde o acesso na hora, no painel e no Claude, quando o usuário é desativado.
+- Quem sai da equipe perde o acesso na hora, no painel e no chat, quando o usuário é desativado.
+- **As telas rodam isoladas.** Quem escreve o código delas é uma IA, então a página abre num endereço à parte, que só existe
+  dentro do PC do OBS: não alcança o painel, as senhas, os arquivos nem o controle do OBS, não faz som e não carrega outro site
+  sem um administrador liberar.
 
 ## O que foi testado e o que falta
 
@@ -231,19 +303,24 @@ dê dois cliques em **DESINSTALAR**, na pasta `D:\OBS-AGENTE\app`; os dados fica
 durante as entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e
 desligado, operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado e aberto de novo,
 sistema parado e derrubado no meio de uma entrada, um OBS recém-aberto se montando sem nenhum clique e a vinheta conferida
-quadro a quadro. Além disso, mais de 600 testes automáticos rodam contra um OBS simulado, e a instalação, a atualização
-(também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o serviço do Windows, o firewall e as
-permissões de mentira. A instalação também já foi feita de verdade num Windows 11, com o OBS 33.0.3, e o painel conectou
-nele.
+quadro a quadro. Também só pelo chat, do começo ao fim: criar e mudar telas, programas começando na mão e no horário, patrocinador
+de tantos em tantos minutos, animação por cima e filtro de cor, com uma tela animada em Full HD a 30 quadros por segundo e o
+código dela tentando, sem conseguir, alcançar o painel e o OBS. Além disso, mais de 800 testes automáticos rodam contra um OBS
+simulado, e a instalação, a atualização (também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o
+serviço do Windows, o firewall e as permissões de mentira.
+
+**Já em uso de verdade**, num Windows 11 com o OBS 33.0.3: a instalação, a atualização, notícias e patrocinadores entrando
+sozinhos, e o Claude e o ChatGPT ligados por um túnel.
 
 **Ainda não testado:**
 
-- exibir notícias e patrocinadores no OBS 33 (a rádio usa o 33.0.3): os pedidos que o sistema faz são os mesmos, conferido no
-  código do obs-websocket, mas por enquanto só a conexão foi vista funcionando nele;
+- as telas e os programas no OBS 33: os ensaios foram no 32.2.2;
+- câmera por rede (NDI) dentro da moldura de uma tela;
+- os comandos novos no ChatGPT de verdade: foram usados por um programa que fala do mesmo jeito que ele;
+- o nome da música vindo do programa que toca as músicas, e o tempo vindo do serviço de verdade;
 - webcams e mesa de som de verdade;
 - uma transmissão real para YouTube, Facebook ou outro serviço;
-- atualizar, restaurar e desinstalar com o serviço do Windows de verdade;
-- o Claude conectando por um túnel.
+- restaurar e desinstalar com o serviço do Windows de verdade.
 
 Por isso, faça o [primeiro teste](#o-primeiro-teste-com-a-transmissão-parada) com a transmissão parada.
 
@@ -273,8 +350,10 @@ Em `http://localhost:8770`, na tela **Sistema**, use a porta 4460, sem senha. Os
 | `app/obs/` | conversa com o OBS: conexão, estado, cortes, som, GC e o simulador |
 | `app/automation/` | horários, preparação das cenas, o motor do modo automático e o zelador, que monta o OBS sozinho |
 | `app/news/`, `app/sponsors/`, `app/arts/` | notícias, rodízio e biblioteca de artes |
-| `app/web/`, `app/mcp/`, `app/auth/` | painel, ferramentas do Claude, usuários, tokens e OAuth |
-| `layouts/` | as páginas que o OBS mostra: notícia, card e GC |
+| `app/screens/` | as telas em HTML: versões, o endereço à parte que as serve, os dados ao vivo, música, tempo e animações |
+| `app/programs/` | programas, horários, listas de produtos e convidados, e a troca de tela |
+| `app/web/`, `app/mcp/`, `app/auth/` | painel, ferramentas do Claude e do ChatGPT, usuários, tokens e OAuth |
+| `layouts/` | as páginas que o OBS mostra: notícia, card e GC; em `layouts/telas/`, os modelos de tela |
 | `scripts/` | instalar, atualizar, restaurar e desinstalar no Windows |
 | `extensao/` | a extensão do Claude para Windows, com ambiente próprio |
 

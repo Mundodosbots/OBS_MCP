@@ -35,7 +35,18 @@
         {{ ui.campo('Sai depois de', 'validade_fim', p.valid_until if p else d.get('validade_fim'), 'date') }}
       </div>
       <p class="help">Vídeo fica no ar pela duração dele. Frase, telefone e Instagram aparecem no card.</p>
-      {{ ui.marcar('Ativo (entra no rodízio)', 'ativo', p.active if p else True) }}
+      <fieldset>
+        <legend>Onde aparece</legend>
+        {{ ui.marcar('Nos cards das telas', 'no_card', p.on_card if p else (d.get('no_card') == '1' if dados else True)) }}
+        {{ ui.escolher('Tamanho do card', 'nivel', niveis.items(), p.level if p else d.get('nivel', 'apoio')) }}
+        {{ ui.marcar('Em tela cheia', 'tela_cheia', p.on_full if p else (d.get('tela_cheia') == '1' if dados else True)) }}
+        {{ ui.campo('De quantos em quantos minutos (vazio = rodízio normal)', 'a_cada_min', p.gap_min if p else d.get('a_cada_min'), 'number', min=1, max=1440) }}
+        {% if programas %}
+        <p class="help">Só nestes programas. Nenhum marcado = em todos.</p>
+        <div class="checks">{% for g in programas %}{{ ui.marcar(g.name, 'programas', (g.id in (p.program_ids or [])) if p else (g.id|string in (marcados or [])), g.id) }}{% endfor %}</div>
+        {% endif %}
+      </fieldset>
+      {{ ui.marcar('Ativo', 'ativo', p.active if p else True) }}
       <label for="f-observacoes">Observações (só para a equipe)</label>
       <textarea id="f-observacoes" name="observacoes" rows="2">{{ p.notes if p else d.get('observacoes', '') }}</textarea>
       <button class="primary" type="submit">Salvar</button>
@@ -46,7 +57,7 @@
   <section class="card">
     <h2>Vídeo, imagem e logo</h2>
     <dl class="kv">
-      <dt>Situação</dt><dd>{{ 'no rodízio' if info.situacao == 'ok' else info.situacao }}</dd>
+      <dt>Situação</dt><dd>{{ info.situacao if info.situacao != 'ok' else 'tela cheia a cada %d min'|format(info.a_cada_min) if info.a_cada_min else 'no rodízio' }}</dd>
       {% if info.arquivo %}<dt>Arquivo</dt><dd class="wrap">{{ info.arquivo }}</dd>{% endif %}
       <dt>Logo</dt><dd>{% if p.logo_path %}<img class="logo" src="/patrocinadores/{{ p.id }}/logo" alt="Logo de {{ p.name }}">{% else %}<span class="muted">sem logo</span>{% endif %}</dd>
       <dt>Exibições</dt><dd>{{ info.exibicoes }}{% if info.ultima_exibicao %} <span class="muted">(última {{ info.ultima_exibicao }})</span>{% endif %}</dd>

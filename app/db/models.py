@@ -204,6 +204,12 @@ class Sponsor(Base):
     # Material com defeito sai do rodízio por um tempo, para não travar os outros.
     aside_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     last_failure: Mapped[str] = mapped_column(Text, default="")
+    # Onde e como aparece (server_default: as linhas que já existem continuam como eram)
+    level: Mapped[str] = mapped_column(String(20), default="apoio", server_default="apoio")  # master | apoio
+    on_card: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")  # card fixo das telas
+    on_full: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")  # tela cheia, no rodízio automático
+    program_ids: Mapped[list[int]] = mapped_column(JSON, default=list, server_default="[]")  # vazio = todos os programas
+    gap_min: Mapped[int | None] = mapped_column(Integer, nullable=True)  # tela cheia no máximo a cada tantos minutos
 
 
 class Art(Base):
@@ -246,4 +252,92 @@ class Setting(Base):
 
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     value: Mapped[Any] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc, onupdate=now_utc)
+
+
+class Screen(Base):
+    """Tela em HTML mostrada no OBS por uma fonte "Navegador". O HTML de cada versão fica em arquivo (app/screens/service.py)."""
+
+    __tablename__ = "screens"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, index=True)  # o mesmo da fonte no OBS
+    url: Mapped[str] = mapped_column(String(1000), default="")  # página de fora, no lugar do HTML
+    width: Mapped[int] = mapped_column(Integer, default=1920)
+    height: Mapped[int] = mapped_column(Integer, default=1080)
+    fps: Mapped[int] = mapped_column(Integer, default=30)
+    transparent: Mapped[bool] = mapped_column(Boolean, default=True)
+    sound: Mapped[bool] = mapped_column(Boolean, default=False)
+    restart: Mapped[bool] = mapped_column(Boolean, default=False)  # começa do zero cada vez que aparece
+    version: Mapped[int] = mapped_column(Integer, default=0)  # a que está valendo; 0 = página de fora
+    texts: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)  # preenchem data-vivo="textos.x" sem mexer no HTML
+    # De qual programa são os dados que ela mostra. Vazio: do que estiver no ar
+    program_id: Mapped[int | None] = mapped_column(ForeignKey("programs.id", ondelete="SET NULL"), nullable=True)
+    source_uuid: Mapped[str] = mapped_column(String(80), default="")
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc, onupdate=now_utc)
+
+
+class ScreenVersion(Base):
+    __tablename__ = "screen_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    screen_id: Mapped[int] = mapped_column(ForeignKey("screens.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+
+class Program(Base):
+    """Programa da rádio: quando acontece, que cena vai ao ar e o que pode aparecer nele."""
+
+    __tablename__ = "programs"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    presenter: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(String(300), default="")
+    image_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # arte da biblioteca
+    scene_uuid: Mapped[str] = mapped_column(String(80), default="")
+    scene_name: Mapped[str] = mapped_column(String(300), default="")
+    slots: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)  # [{"dias": [0..6], "inicio": "09:00", "fim": "12:00"}]
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)  # vale quando nenhum outro está no horário
+    in_schedule: Mapped[bool] = mapped_column(Boolean, default=True)  # aparece na programação do dia
+    news: Mapped[bool] = mapped_column(Boolean, default=True)  # a notícia automática entra nele
+    sponsors: Mapped[bool] = mapped_column(Boolean, default=True)  # o patrocinador em tela cheia entra nele
+    edition: Mapped[int | None] = mapped_column(Integer, nullable=True)  # número da live; sobe um por dia em que o programa entra
+    edition_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc, onupdate=now_utc)
+
+
+class Item(Base):
+    """O que as telas mostram em lista: produtos, entidades, avisos, o que o programa precisar."""
+
+    __tablename__ = "items"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    program_id: Mapped[int | None] = mapped_column(ForeignKey("programs.id", ondelete="CASCADE"), index=True, nullable=True)
+    list_name: Mapped[str] = mapped_column(String(60), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    subtitle: Mapped[str] = mapped_column(String(200), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    price: Mapped[str] = mapped_column(String(40), default="")
+    group: Mapped[str] = mapped_column("group_name", String(200), default="")  # de quem é: a entidade do produto
+    contact: Mapped[str] = mapped_column(String(200), default="")  # WhatsApp ou link de quem vende
+    image_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    highlight: Mapped[bool] = mapped_column(Boolean, default=False)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc, onupdate=now_utc)

@@ -16,11 +16,11 @@ _STREAM_URL = re.compile(r"\b(rtsps?|rtmp[a-z]*|srt|rtp|udp|rist|mms)://(\S+)", 
 # Senha de câmera pode ter @ e até barra: com "usuario:" na frente, vale o último @ do endereço.
 _HTTP_USERINFO = re.compile(r"\b(https?)://(?:[^\s/@]*:\S*|[^\s/?#]*)@", re.IGNORECASE)
 _SECRET_PARAM = re.compile(
-    r"\b((?:senha|password|passwd|pass|pwd|passphrase|token|secret|streamkey|streamid|apikey|api_key)=)[^&;\s]+",
+    r"\b((?:senha|password|passwd|pass|pwd|passphrase|token|secret|streamkey|streamid|apikey|api_key|sig|signature)=)[^&;\s]+",
     re.IGNORECASE,
 )
-# Links temporários do próprio sistema (enviar arquivo e ver arte sem login).
-_OWN_LINK = re.compile(r"(/(?:enviar|ver-arte)/)[A-Za-z0-9_-]{20,}")
+# Links do próprio sistema que valem sem login (enviar arquivo, ver arte e avisar a música).
+_OWN_LINK = re.compile(r"(/(?:enviar|ver-arte|musica)/)[A-Za-z0-9_-]{20,}")
 _HOST = re.compile(r"^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:]+\])(?::\d+)?$")
 
 

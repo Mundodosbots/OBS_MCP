@@ -20,6 +20,7 @@ from app.obs.client import ObsError
 from app.obs.items import read_items
 from app.obs.service import ObsService
 from app.obs.state import ObsState, Scene
+from app.programs import service as programs
 
 log = logging.getLogger(__name__)
 
@@ -43,10 +44,12 @@ class GcPublisher:
 
     def payload(self) -> dict[str, Any]:
         cfg = settings_store.gc()
+        program = programs.current().program if cfg.acompanhar_grade else None
         return {
             "mostrar": cfg.visivel, "relogio": cfg.relogio, "letreiro": cfg.letreiro, "cartao": cfg.cartao,
             "insercao": self._insertion and settings_store.automation().esconder_cartao,
-            "programa": cfg.programa, "apresentador": cfg.apresentador, "frase": cfg.frase,
+            "programa": program.name if program else cfg.programa,
+            "apresentador": program.presenter if program else cfg.apresentador, "frase": cfg.frase,
             "noticias": news.headlines(HEADLINES), "fuso": get_settings().timezone,
         }
 

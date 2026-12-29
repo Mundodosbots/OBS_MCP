@@ -30,6 +30,7 @@ from app.obs.client import (
 )
 from app.obs.manual_detector import ManualChange, ManualDetector
 from app.obs.resolver import sync_roles
+from app.programs.service import sync_scenes
 from app.tasks import BackgroundTasks
 
 log = logging.getLogger(__name__)
@@ -211,6 +212,7 @@ class ObsService:
             if state.signature != self._signature:
                 self._signature = state.signature
                 await _notify(sync_roles, state)
+                await _notify(sync_scenes, state)
             change = self.detector.observe(state.program, state.collection)
         else:
             if previous.connected or previous.error != state.error:

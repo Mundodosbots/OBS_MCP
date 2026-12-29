@@ -204,7 +204,7 @@ class Switcher:
         await self._note(setup)
         setup.ours = ours
         remember(setup)
-        return await self._select(ours)
+        return await self.select(ours)
 
     async def _note(self, setup: OperatorSetup) -> None:
         """Se a transição escolhida no OBS não é mais a que o sistema pôs, quem mexeu foi o operador: é essa que se devolve."""
@@ -217,7 +217,7 @@ class Switcher:
         if ms not in (None, setup.ours_ms):
             setup.duration_ms = ms
 
-    async def _select(self, name: str) -> dict[str, Any]:
+    async def select(self, name: str) -> dict[str, Any]:
         """Escolhe a transição. O OBS troca com atraso e ignora o pedido, calado, se houver uma rodando: insiste."""
         deadline = asyncio.get_running_loop().time() + SETTLE_S
         while True:
@@ -246,7 +246,7 @@ class Switcher:
                 await self._note(setup)
                 if setup.duration_ms:
                     await self.obs.call("SetCurrentSceneTransitionDuration", transitionDuration=setup.duration_ms)
-                await self._select(setup.transition)
+                await self.select(setup.transition)
         except ObsRequestError as exc:
             log.warning("Não deu para devolver a transição '%s': %s", setup.transition, exc)
         if setup.preview:

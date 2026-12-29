@@ -15,6 +15,7 @@ from app.obs import layouts, media, resolver, scenes, sound
 from app.obs.items import enable_item
 from app.obs.service import ObsService
 from app.obs.state import Scene, Source
+from app.programs import service as programs
 
 VIDEO_KINDS = {"ffmpeg_source", "vlc_source"}
 
@@ -42,7 +43,7 @@ def _system_scene(obs: ObsService, role: str) -> Scene:
 
 async def news(obs: ObsService, camera: Scene, prepared: PreparedNews) -> Material:
     cfg, scene, layout = settings_store.automation(), _system_scene(obs, "noticia"), layouts.get("noticia")
-    shown = camera if await scenes.has_picture(obs, camera) else None
+    shown = await _in_the_window(obs, camera)
     await scenes.set_art(obs, scene, layout.url(
         {"titulo": prepared.title, "imagem": prepared.image_path, "chamada": cfg.noticia_chamada,
          "sem_camera": "" if shown else "1"}))
@@ -50,6 +51,14 @@ async def news(obs: ObsService, camera: Scene, prepared: PreparedNews) -> Materi
     window = await scenes.window_changes(obs, scene, shown, box) if box else {}
     await sound.carry(obs, await sound.audible(obs, camera.uuid), scene.uuid, window)
     return Material(scene, cfg.noticia_duracao_s)
+
+
+async def _in_the_window(obs: ObsService, base: Scene) -> Scene | None:
+    """A cena cuja imagem vai na janelinha: a que está no ar ou, se ela é uma tela de programa sem câmera, a câmera padrão."""
+    state, roles = obs.state, settings_store.roles()
+    if base not in resolver.cameras(state, roles) and (await scenes.camera_source(obs, base))[0] == base.uuid:
+        base = resolver.default_camera(state, roles)
+    return base if base and await scenes.has_picture(obs, base) else None
 
 
 async def sponsor(obs: ObsService, camera: Scene, item: Sponsor) -> Material:
@@ -77,7 +86,9 @@ async def _card(obs: ObsService, item: Sponsor) -> Material:
 
 async def _file(obs: ObsService, item: Sponsor) -> Material:
     cfg, scene, path = settings_store.automation(), _system_scene(obs, "patrocinio"), Path(item.file_path)
-    if not item.file_path or not path.is_file():
+    if not item.file_path:
+        raise MaterialError("ainda não tem material: falta mandar a imagem ou o vídeo")
+    if not path.is_file():
         raise MaterialError("o arquivo sumiu do disco: envie de novo")
     image, video = await scenes.require_part(obs, scene, scenes.IMAGE), await scenes.require_part(obs, scene, scenes.VIDEO)
     is_video = item.file_kind == "video"
@@ -110,8 +121,8 @@ def sponsor_scene(obs: ObsService, item: Sponsor) -> Scene:
     scene = state.scene_by_uuid(item.scene_uuid) or state.scene_by_name(item.scene_name)
     if scene is None:
         raise MaterialError(f"a cena '{item.scene_name}' não existe no OBS")
-    if resolver.role_of(state, settings_store.roles(), scene):
-        raise MaterialError(f"a cena '{scene.name}' é uma câmera ou uma cena do sistema: escolha outra")
+    if resolver.role_of(state, settings_store.roles(), scene) or scene in programs.base_scenes(state):
+        raise MaterialError(f"a cena '{scene.name}' é uma câmera, a tela de um programa ou uma cena do sistema: escolha outra")
     if (item.scene_uuid, item.scene_name) != (scene.uuid, scene.name):
         with db_session() as session:
             if row := session.get(Sponsor, item.id):

@@ -7,23 +7,27 @@ import re
 import shutil
 import unicodedata
 from collections.abc import Collection
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.backup import reason
 from app.db.models import Sponsor
 from app.db.session import db_session
 from app.news.images import TARGET_SIZE, ImageError, convert
+from app.obs.resolver import fold
+from app.programs import service as programs
 from app.timeutil import now_local, now_utc
 
 VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".mxf", ".m4v", ".webm"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp"}
 MATERIAL_TYPES = {"arquivo": "Arquivo enviado (vídeo ou imagem)", "card": "Card animado (nome, frase, contatos e logo)",
                   "cena": "Cena que já existe no OBS"}
+LEVELS = {"master": "Master (cards grandes)", "apoio": "Apoio (cards pequenos)"}
+CAN_BE_EMPTY = ("duration_s", "valid_from", "valid_until", "gap_min")  # campos em que "vazio" também é uma mudança
 ASIDE = timedelta(hours=1)  # quanto tempo um material com defeito fica fora do rodízio
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 
@@ -80,28 +84,42 @@ def is_valid_on(sponsor: Sponsor, day: date) -> bool:
     return not (sponsor.valid_until and day > sponsor.valid_until)
 
 
-def eligible_sponsors(day: date | None = None) -> list[Sponsor]:
-    day, now = day or now_local().date(), now_utc()
-    with db_session() as session:
-        rows = session.scalars(
-            select(Sponsor).where(
-                Sponsor.active.is_(True),
-                or_(Sponsor.valid_from.is_(None), Sponsor.valid_from <= day),
-                or_(Sponsor.valid_until.is_(None), Sponsor.valid_until >= day),
-                # Sem arquivo ainda não há o que exibir: fica fora do rodízio até a arte chegar.
-                or_(Sponsor.material_type != "arquivo", Sponsor.file_path != ""),
-                or_(Sponsor.aside_until.is_(None), Sponsor.aside_until <= now, Sponsor.aside_until > now + ASIDE),
-            )
-        )
-        return list(rows)
+def in_program(sponsor: Sponsor, program_id: int | None) -> bool:
+    """Pode aparecer neste programa? Sem programa marcado no cadastro, aparece em todos."""
+    return not sponsor.program_ids or program_id in sponsor.program_ids
 
 
-def next_in_rotation(day: date | None = None, *, skip: Collection[int] = ()) -> Sponsor | None:
-    """Rodízio: o patrocinador elegível exibido há mais tempo (nunca exibido vem primeiro), menos os de `skip` (ids). Uma
-    exibição "no futuro" é de quando o relógio do PC estava adiantado: não conta."""
-    now = now_utc()
-    return min((s for s in eligible_sponsors(day) if s.id not in skip), default=None, key=lambda s: (
-        s.last_shown_at.timestamp() if s.last_shown_at and s.last_shown_at <= now else 0.0, s.id))
+def _full_screen(day: date | None, now: datetime | None) -> list[Sponsor]:
+    """Quem entra em tela cheia no programa de agora, com ou sem material pronto."""
+    program = programs.current(now).program
+    day = day or now_local().date()
+    return [s for s in list_sponsors(active_only=True)
+            if s.on_full and is_valid_on(s, day) and in_program(s, program.id if program else None)]
+
+
+def eligible_sponsors(day: date | None = None, *, now: datetime | None = None) -> list[Sponsor]:
+    """Os que podem ir ao ar agora. Sem arquivo ainda não há o que exibir: fica de fora até a arte chegar."""
+    clock = now_utc()
+    return [s for s in _full_screen(day, now) if (s.material_type != "arquivo" or s.file_path)
+            and not (s.aside_until and clock < s.aside_until <= clock + ASIDE)]
+
+
+def next_in_rotation(day: date | None = None, *, skip: Collection[int] = (), now: datetime | None = None) -> Sponsor | None:
+    """Rodízio: o patrocinador elegível exibido há mais tempo (nunca exibido vem primeiro), menos os de `skip` (ids) e os que
+    têm intervalo próprio. Uma exibição "no futuro" é de quando o relógio do PC estava adiantado: não conta."""
+    clock = now_utc()
+    return min((s for s in eligible_sponsors(day, now=now) if s.id not in skip and not s.gap_min), default=None, key=lambda s: (
+        s.last_shown_at.timestamp() if s.last_shown_at and s.last_shown_at <= clock else 0.0, s.id))
+
+
+def with_own_interval(now: datetime | None = None) -> list[Sponsor]:
+    """Os que aparecem de tantos em tantos minutos, fora do rodízio."""
+    return [s for s in eligible_sponsors(now=now) if s.gap_min]
+
+
+def rotation_is_empty_on_purpose(now: datetime | None = None) -> bool:
+    """Há patrocinador ativo, mas nenhum é do rodízio deste programa: é escolha, e não defeito."""
+    return bool(list_sponsors(active_only=True)) and not any(not s.gap_min for s in _full_screen(None, now))
 
 
 def mark_shown(sponsor_id: int) -> None:
@@ -141,7 +159,7 @@ def failing_sponsors() -> list[Sponsor]:
 
 
 def validate_fields(data: dict) -> dict:
-    name = (data.get("name") or "").strip()
+    name = " ".join((data.get("name") or "").split())
     if not name:
         raise SponsorError("Informe o nome do patrocinador.")
     material = data.get("material_type") or "arquivo"
@@ -180,7 +198,25 @@ def validate_fields(data: dict) -> dict:
         "valid_from": valid_from,
         "valid_until": valid_until,
         "notes": (data.get("notes") or "").strip()[:2000],
+        **_where_it_shows(data),
     }
+
+
+def _where_it_shows(data: dict) -> dict:
+    level = data.get("level") or "apoio"
+    if level not in LEVELS:
+        raise SponsorError("O nível do patrocinador é master ou apoio.")
+    gap = data.get("gap_min") or None
+    if gap is not None and not (str(gap).isdecimal() and 1 <= int(gap) <= 1440):
+        raise SponsorError("O intervalo da tela cheia vai de 1 a 1440 minutos.")
+    chosen = sorted({int(number) for number in data.get("program_ids") or []})
+    if missing := set(chosen) - {program.id for program in programs.list_programs()}:
+        raise SponsorError(f"Programa que não existe: {', '.join(map(str, sorted(missing)))}.")
+    on_card, on_full = bool(data.get("on_card", True)), bool(data.get("on_full", True))
+    if not (on_card or on_full):
+        raise SponsorError("Escolha onde o patrocinador aparece: nos cards das telas, em tela cheia ou nos dois. Para ele não "
+                           "aparecer, desative.")
+    return {"level": level, "on_card": on_card, "on_full": on_full, "program_ids": chosen, "gap_min": int(gap) if gap else None}
 
 
 def _parse_date(value) -> date | None:  # noqa: ANN001
@@ -194,8 +230,14 @@ def _parse_date(value) -> date | None:  # noqa: ANN001
         raise SponsorError(f"Data inválida: {value} (use AAAA-MM-DD)") from exc
 
 
+def _refuse_twin(name: str, own_id: int | None = None) -> None:
+    if twin := next((s for s in list_sponsors() if s.id != own_id and fold(s.name) == fold(name)), None):
+        raise SponsorError(f"Já existe o patrocinador '{twin.name}' (id {twin.id}): mude os dados dele em vez de criar outro.")
+
+
 def create_sponsor(data: dict) -> Sponsor:
     fields = validate_fields(data)
+    _refuse_twin(fields["name"])
     fields["slug"] = unique_slug(fields["name"])
     with db_session() as session:
         sponsor = Sponsor(**fields)
@@ -213,10 +255,13 @@ def update_sponsor(sponsor_id: int, data: dict) -> Sponsor:
             "scene_name": sponsor.scene_name, "scene_uuid": sponsor.scene_uuid,
             "duration_s": sponsor.duration_s, "active": sponsor.active,
             "valid_from": sponsor.valid_from, "valid_until": sponsor.valid_until, "notes": sponsor.notes,
+            "level": sponsor.level, "on_card": sponsor.on_card, "on_full": sponsor.on_full,
+            "program_ids": sponsor.program_ids, "gap_min": sponsor.gap_min,
         }
-        merged.update({k: v for k, v in data.items() if v is not None or k in ("duration_s", "valid_from", "valid_until")})
+        merged.update({k: v for k, v in data.items() if v is not None or k in CAN_BE_EMPTY})
         fields = validate_fields(merged)
         if fields["name"] != sponsor.name:
+            _refuse_twin(fields["name"], sponsor.id)
             sponsor.slug = unique_slug(fields["name"], sponsor.id)
         if fields["scene_name"] != sponsor.scene_name and "scene_uuid" not in data:
             fields["scene_uuid"] = ""

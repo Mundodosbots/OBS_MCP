@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -12,7 +13,7 @@ from app.arts import render
 from app.arts import service as arts
 from app.db.models import Art
 from app.mcp.registry import ToolCtx, ToolReply, tool
-from app.mcp.tools.obs import ASK_FIRST, CONFIRM_FIELD
+from app.mcp.tools.obs import ASK_FIRST, CONFIRM_FIELD, ask
 from app.sponsors import service as sponsors
 
 ARTE_ID = Field(description="ID da arte (veja listar_artes).")
@@ -38,8 +39,8 @@ class PedirImagem(BaseModel):
 @tool("pedir_imagem", title="Pedir imagem ao usuário", permission=arts.PERMISSION, model=PedirImagem,
       description="Cria um link de envio (sem login, 60 min, até 10 arquivos) para o usuário mandar foto, logo ou "
                   "vídeo pelo celular ou computador. USE ISTO sempre que precisar de um arquivo do usuário: os anexos "
-                  "da conversa NÃO chegam a este servidor, e não adianta mandar a imagem em base64. Se você tiver "
-                  "terminal com internet, também dá para enviar direto: curl -F arquivo=@foto.jpg <link>.")
+                  "da conversa NÃO chegam a este servidor (só no ChatGPT, por receber_arquivos), e não adianta mandar a imagem "
+                  "em base64. Se você tiver terminal com internet, também dá para enviar direto: curl -F arquivo=@foto.jpg <link>.")
 async def pedir_imagem(ctx: ToolCtx, args: PedirImagem) -> str:
     link = arts.create_upload_link(ctx.principal, args.motivo)
     return (f"Link de envio: {link}\n"
@@ -59,6 +60,40 @@ async def importar_arte_url(ctx: ToolCtx, args: ImportarArte) -> ToolReply:
     return await _reply(await arts.add_from_url(args.url, args.nome, principal=ctx.principal), "Importada.")
 
 
+class Anexo(BaseModel):
+    download_url: str = Field(max_length=4000)
+    file_id: str = Field(max_length=300)
+    mime_type: str = ""
+    file_name: str = ""
+
+
+class ReceberArquivos(BaseModel):
+    arquivos: list[Anexo] = Field(min_length=1, max_length=arts.LINK_MAX_FILES, description="Arquivos anexados na conversa.")
+    nome: str = Field(default="", max_length=200, description="Nome para achar depois. Vazio = o do arquivo.")
+
+
+@tool("receber_arquivos", title="Receber arquivos da conversa", permission=arts.PERMISSION, model=ReceberArquivos,
+      file_params=("arquivos",),
+      description="SÓ NO CHATGPT: guarda na biblioteca imagens e vídeos que o usuário anexou na conversa. Imagem que você mesmo "
+                  "gerou não vem por aqui: o usuário baixa e anexa, ou envia pelo link de pedir_imagem. Em outros aplicativos use "
+                  "pedir_imagem ou importar_arte_url.")
+async def receber_arquivos(ctx: ToolCtx, args: ReceberArquivos) -> ToolReply:
+    done, errors = [], []
+    for number, file in enumerate(args.arquivos, 1):
+        own = Path(file.file_name.replace("\\", "/")).stem or f"Arquivo {number}"
+        name = own if not args.nome else args.nome if len(args.arquivos) == 1 else f"{args.nome} {number}"
+        try:
+            done.append(await arts.add_from_url(file.download_url, name, principal=ctx.principal))
+        except arts.ArtError as exc:
+            errors.append(f"{name}: {exc}")
+    if not done:
+        raise arts.ArtError(" ".join(errors) + " Peça para o usuário enviar pelo link de pedir_imagem.")
+    text = "Guardado na biblioteca: " + "; ".join(f"arte {art.id}, '{art.name}' ({art.kind})" for art in done) + "."
+    previews = [taken for art in done[:4] if (taken := await arts.preview(art))]
+    return ToolReply(text + (f" Não deu: {' '.join(errors)}" if errors else ""), {"artes": [arts.art_dict(art) for art in done]},
+                     [(base64.b64encode(taken).decode("ascii"), "image/jpeg") for taken in previews])
+
+
 class ListarArtes(BaseModel):
     limite: int = Field(default=20, ge=1, le=100, description="Quantidade máxima, das mais novas para as mais antigas.")
 
@@ -68,6 +103,23 @@ class ListarArtes(BaseModel):
                   "antigas.")
 async def listar_artes(_ctx: ToolCtx, args: ListarArtes) -> dict:
     return {"artes": [arts.art_dict(a) for a in arts.list_arts(args.limite)]}
+
+
+class RemoverArte(BaseModel):
+    id: int = ARTE_ID
+    confirmado: bool = CONFIRM_FIELD
+
+
+async def _confirm_remove(_ctx: ToolCtx, args: RemoverArte) -> tuple[str, str]:
+    return ask(f"APAGAR da biblioteca a arte {args.id}, '{ops.unused_art(args.id).name}' (não dá para desfazer)")
+
+
+@tool("remover_arte", title="Apagar arte da biblioteca", permission=arts.PERMISSION, model=RemoverArte, high_impact=True,
+      confirm=_confirm_remove,
+      description="Apaga uma arte da biblioteca. Não deixa apagar a que uma tela, um programa ou um item usa. Quem já a "
+                  "recebeu como patrocinador continua com a própria cópia." + ASK_FIRST)
+async def remover_arte(_ctx: ToolCtx, args: RemoverArte) -> str:
+    return ops.delete_art(args.id)
 
 
 class VerArte(BaseModel):

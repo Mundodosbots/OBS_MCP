@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
-from starlette.routing import Route
+from starlette.routing import Host, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import __version__, settings_store
@@ -26,10 +26,12 @@ from app.db.models import User
 from app.db.session import db_session, init_engine
 from app.logging_setup import setup_logging
 from app.mcp.server import build_mcp
+from app.screens import server as screens_server
+from app.screens.service import HOST as SCREENS_HOST
 from app.services import Services, set_services
 from app.timeutil import now_local
 from app.web.deps import STATIC_DIR, Forbidden, LoginRequired, load_principal, login_url, render
-from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, painel, sistema
+from app.web.routes import admin, artes, auth, automacao, conteudo, controle, gc, musica, painel, sistema, telas
 
 log = logging.getLogger(__name__)
 
@@ -118,12 +120,15 @@ def create_app(settings: Settings | None = None, *, news_transport: httpx.AsyncB
         telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False},
     )
 
+    # As telas do OBS ficam noutro endereço, sem o painel por trás. Vem primeiro: ali nada mais pode responder.
+    app.router.routes.insert(0, Host(SCREENS_HOST, app=screens_server.build(services)))
+
     # Rota ASGI direta: o MCP não pode ser redirecionado por causa da barra no fim.
     for path in ("/mcp", "/mcp/"):
         app.router.routes.append(Route(path, endpoint=endpoint, methods=["GET", "POST", "DELETE"]))
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-    for module in (auth, painel, controle, gc, conteudo, artes, automacao, admin, sistema):
+    for module in (auth, painel, controle, telas, gc, conteudo, artes, musica, automacao, admin, sistema):
         app.include_router(module.router)
     app.include_router(oauth_router)
 

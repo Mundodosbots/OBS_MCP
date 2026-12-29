@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.datastructures import FormData, UploadFile
 
+from app import ops
 from app.arts import service as arts
 from app.audit import log as audit
 from app.auth.permissions import Principal
@@ -118,7 +119,7 @@ async def arts_use(art_id: int, request: Request, principal: Principal = Depends
 
 @router.post("/artes/{art_id}/excluir")
 async def arts_delete(art_id: int, request: Request, principal: Principal = Depends(ALLOWED)) -> Response:
-    return await run_action(request, principal, "excluir_arte", lambda _d: arts.delete_art(art_id), back="/artes",
+    return await run_action(request, principal, "excluir_arte", lambda _d: ops.delete_art(art_id), back="/artes",
                             audit_args={"id": art_id})
 
 

@@ -2,7 +2,7 @@
 {% import "_ui.html" as ui with context %}
 {% block title %}Tokens{% endblock %}
 {% block content %}
-<h1>Ligar o Claude e outros programas</h1>
+<h1>Ligar o Claude, o ChatGPT e outros programas</h1>
 
 {% if novo_token %}
 <section class="card">
@@ -16,11 +16,11 @@
 
 <div class="grid two">
   <section class="card">
-    <h2>Claude</h2>
-    <p>No Claude: Configurações → Conectores → Adicionar conector personalizado. Em endereço, cole:</p>
+    <h2>Claude e ChatGPT</h2>
+    <p>No Claude: Configurações → Conectores → Adicionar conector personalizado. No ChatGPT, só pelo site: <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">chatgpt.com/plugins</a> → + → servidor MCP. No endereço, cole:</p>
     <div class="token-box" id="mcp-url">{{ mcp_url }}</div>
     <button type="button" data-copy="#mcp-url">Copiar endereço</button>
-    <p class="help">Ele abre a tela de login deste painel, e o Claude passa a poder o mesmo que o usuário que entrar. O endereço precisa ser público e começar com https (tela Sistema).</p>
+    <p class="help">Ele abre a tela de login deste painel, e o chat passa a poder o mesmo que o usuário que entrar. O endereço precisa ser público e começar com https (tela Sistema).</p>
     <h3>Ligados agora</h3>
     <table>
       {% for client_id, usuario, usado in conexoes %}

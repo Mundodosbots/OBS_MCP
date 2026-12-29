@@ -39,18 +39,27 @@ current_principal: contextvars.ContextVar[Principal | None] = contextvars.Contex
 
 TOOL_TIMEOUT_S = 60
 
+# O ChatGPT pode ler só as primeiras 512 letras: o que não pode faltar vem antes.
 INSTRUCTIONS = (
-    "Servidor de controle do OBS Studio da Rádio 93 FM (Sinop-MT, fuso America/Cuiaba). Responda em português. "
-    "Use estado_geral para ver o que está no ar, e listar_cenas e listar_fontes para saber os nomes. Com a transmissão "
-    "no ar, não faça testes nem mude nada que o usuário não tenha pedido. Ferramentas marcadas como ALTO IMPACTO "
-    "exigem que você pergunte ao usuário e espere um SIM explícito: chame primeiro com confirmado=false, faça "
-    "exatamente a pergunta devolvida e só então chame de novo com confirmado=true. Em emergência no ar use "
-    "botao_panico (não para a transmissão). O modo automático roda sozinho no servidor: você só liga, desliga, "
-    "consulta e configura. "
-    "ARTES DE PATROCINADOR: você cria e ajusta as artes por aqui. Os anexos da conversa não chegam a este servidor: "
-    "para receber foto ou logo do usuário, use pedir_imagem e passe o link. Depois use ver_arte para olhar, "
-    "criar_arte (SVG) ou ajustar_imagem para montar, mostre o resultado e o link, e só com a aprovação do usuário "
-    "chame usar_arte_no_patrocinador."
+    "Controle do OBS Studio da Rádio 93 FM (Sinop-MT, fuso America/Cuiaba). Responda em português. Você é o operador e o "
+    "designer: monta telas, programas, patrocinadores e artes, sem ninguém abrir o OBS. ALTO IMPACTO, ou mexer no que está "
+    "no ar: a ferramenta devolve uma pergunta; faça-a ao usuário e só com o SIM chame de novo com confirmado=true. Com a "
+    "transmissão no ar, não faça testes nem mude o que não foi pedido. Emergência: botao_panico (não para a transmissão). "
+    "\n\nVER: estado_geral diz o que está no ar; listar_cenas, listar_fontes, listar_telas, listar_programas, "
+    "listar_patrocinadores e listar_itens dizem os nomes; capturar_imagem mostra. "
+    "\n\nTELAS: leia guia_das_telas antes de criar ou mudar uma tela em HTML. O caminho mais curto é criar_tela_do_modelo e "
+    "depois editar_tela. Olhe sempre a foto que volta, conserte o que estiver torto e só então mostre ao usuário. Relógio, "
+    "letreiro, programação, patrocinadores, produtos, música e tempo se atualizam sozinhos: para mudá-los, mude o dado "
+    "(salvar_programa, editar_patrocinador, salvar_itens, configurar_radio, informar_musica), e não o HTML. "
+    "\n\nPROGRAMAS: cada programa tem horário, cena própria e os patrocinadores dele. iniciar_programa e encerrar_programa "
+    "trocam agora; a troca sozinha no horário se liga em configurar_programas. "
+    "\n\nMODO AUTOMÁTICO: roda sozinho no servidor, pondo notícias e patrocinadores no ar; você só liga, desliga, consulta e "
+    "configura. "
+    "\n\nARTES: para receber foto, logo ou vídeo do usuário, use pedir_imagem e passe o link (no ChatGPT, um anexo da conversa "
+    "entra por receber_arquivos). Use ver_arte para olhar, criar_arte (SVG) ou ajustar_imagem para montar, mostre o "
+    "resultado e só com a aprovação do usuário chame usar_arte_no_patrocinador. "
+    "\n\nNunca invente preço, telefone, patrocinador, horário ou notícia: use só o que o usuário informou ou o que já está "
+    "cadastrado."
 )
 
 
@@ -71,7 +80,7 @@ def _tool_annotations(tool: ToolDef) -> types.ToolAnnotations:
     return types.ToolAnnotations(
         title=tool.title,
         read_only_hint=tool.read_only,
-        destructive_hint=(tool.high_impact or tool.is_high_impact is not None) if not tool.read_only else None,
+        destructive_hint=tool.may_ask if not tool.read_only else None,
         idempotent_hint=tool.idempotent if not tool.read_only else None,
         open_world_hint=False,
     )
@@ -86,6 +95,7 @@ async def handle_list_tools(ctx: Any, _params: Any) -> types.ListToolsResult:
             description=t.description,
             input_schema=t.input_schema(),
             annotations=_tool_annotations(t),
+            _meta={"openai/fileParams": list(t.file_params)} if t.file_params else None,
         )
         for t in TOOLS.values()
         if principal.has(t.permission)
@@ -109,6 +119,18 @@ def _render(output: Any) -> types.CallToolResult:
         output = mask_data(output, own_links=False)  # antes de virar texto: depois, a máscara estragaria o JSON
         return _text(json.dumps(output, ensure_ascii=False, indent=2, default=str), data=output)
     return _text(output)
+
+
+def _summary(output: Any, result: types.CallToolResult) -> str:
+    """O que vai para a auditoria: a frase do que foi feito ou, numa consulta, o começo do que ela mostrou."""
+    if isinstance(output, dict) and output.get("mensagem"):
+        return " ".join([output["mensagem"], *(output.get("avisos") or [])])
+    text = result.content[0].text if result.content and hasattr(result.content[0], "text") else ""
+    return " ".join(text.split())
+
+
+def _without(big: list[str]) -> str:
+    return f", mas sem {' nem '.join(big)} (já está guardado aqui)" if big else ""
 
 
 async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
@@ -136,19 +158,22 @@ async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> typ
         return _text(f"Argumentos inválidos. {explain(exc)}.", is_error=True)
 
     services = get_services()
-    tctx = ToolCtx(services=services, principal=principal)
+    tctx, store = ToolCtx(services=services, principal=principal), services.confirmations
     try:
-        if tool.needs_confirmation(args):
-            store = services.confirmations
-            validated = args.model_dump(mode="json")
-            detail, question = await tool.confirm(tctx, args) if tool.confirm else (name, f"Vou executar {name}. Posso?")
-            if not (getattr(args, "confirmado", False) and store.consume(principal, name, validated, question)):
+        confirmed = getattr(args, "confirmado", False)
+        if confirmed and tool.kept:
+            args = tool.model.model_validate(store.complete(principal, name, args.model_dump(mode="json"), tool.kept))
+        if asked := await tool.question(tctx, args):
+            (detail, question), validated = asked, args.model_dump(mode="json")
+            if not (confirmed and store.consume(principal, name, validated, question)):
                 store.request(principal, name, validated, question)
                 _audit("pendente", detail)
+                big = [field for field in tool.kept if validated.get(field)]
+                again = f"com os mesmos argumentos e confirmado=true{_without(big)}"
                 return _text(
                     f"AÇÃO PENDENTE (ainda NÃO executada): {detail}.\n"
                     f"Pergunte ao usuário exatamente: \"{question}\"\n"
-                    "Só chame esta ferramenta de novo, com os mesmos argumentos e confirmado=true, depois de um "
+                    f"Só chame esta ferramenta de novo, {again}, depois de um "
                     "SIM explícito do usuário. A confirmação vale por 120 segundos.",
                     data={"status": "pendente", "acao": detail, "pergunta": question, "validade_s": 120},
                 )
@@ -164,8 +189,7 @@ async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> typ
         _audit("erro", f"{exc.__class__.__name__}: {exc}")
         return _text(f"Erro inesperado: {exc}", is_error=True)
     result = _render(output)
-    summary = result.content[0].text if result.content and hasattr(result.content[0], "text") else ""
-    _audit("ok", summary[:500])
+    _audit("ok", _summary(output, result)[:500])
     return result
 
 

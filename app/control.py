@@ -7,7 +7,6 @@ Permissão, confirmação e auditoria ficam com quem chama.
 from __future__ import annotations
 
 import asyncio
-import base64
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -22,11 +21,12 @@ from app.db.models import AuditLog, Sponsor
 from app.db.session import db_session
 from app.net import DownloadError
 from app.news.images import ImageError, download
-from app.obs import layouts, policy, resolver, scenes, sound
+from app.obs import layouts, photo, policy, resolver, scenes, sound
 from app.obs.client import ObsError
 from app.obs.items import delete_source, enable_item, read_items, scenes_inside, shown_sources
 from app.obs.state import ObsState, Scene, Source
 from app.obs.switcher import DRY_CUT
+from app.programs import service as programs
 from app.redact import has_hidden, mask_data
 from app.settings_store import SoundMeasure, TransitionConfig
 from app.sponsors.service import IMAGE_EXT
@@ -133,11 +133,12 @@ async def capture_image(services: Services, target: str | None = None, *, width:
     shown = resolver.find([*state.scenes, *state.sources], target, "cena ou fonte") if target else state.program
     if shown is None:
         raise ObsError("O OBS está sem cena no ar.")
-    data = await services.obs.call("GetSourceScreenshot", sourceUuid=shown.uuid, imageFormat="jpg", imageWidth=width,
-                                   imageCompressionQuality=80)
+    if isinstance(shown, Scene) and shown != state.program:
+        data, notice = await photo.of_scene(services, shown, width=width)
+    else:
+        data, notice = await photo.shot(services, shown, width=width), ""
     what = "Cena no ar" if shown == state.program else "Cena" if isinstance(shown, Scene) else "Fonte"
-    return (base64.b64decode(data["imageData"].partition(",")[2]),
-            f"{what}: {shown.name}, às {now_local():%H:%M:%S}")
+    return data, f"{what}: {shown.name}, às {now_local():%H:%M:%S}.{f' {notice}' if notice else ''}"
 
 
 # --------------------------------------------------------------- cena no ar
@@ -149,6 +150,24 @@ async def cut_to(services: Services, ref: str, *, transition: str = "cut", durat
     return f"No ar: {scene.name}."
 
 
+async def choose_transition(services: Services, name: str = "", duration_ms: int | None = None) -> dict[str, Any]:
+    """Escolhe a transição do OBS, a que vale para quem troca de cena por ele. Sem nada, só mostra as que existem."""
+    obs = services.obs
+    await services.switcher.idle()  # uma troca em andamento põe a dela e devolve a do operador no fim
+    if name or duration_ms:
+        found = (await obs.call("GetSceneTransitionList"))["transitions"]
+        options = [Source(t["transitionUuid"], t["transitionName"], t["transitionKind"]) for t in found]
+        if name:
+            await services.switcher.select(resolver.find(options, name, "transição").name)
+        if duration_ms:
+            if (await obs.call("GetCurrentSceneTransition"))["transitionFixed"]:
+                raise ObsError("Essa transição tem duração própria, que não muda por aqui.")
+            await obs.call("SetCurrentSceneTransitionDuration", transitionDuration=duration_ms)
+    now = await obs.call("GetCurrentSceneTransition")
+    return {"transicao": now["transitionName"], "duracao_ms": now["transitionDuration"],
+            "opcoes": [t["transitionName"] for t in (await obs.call("GetSceneTransitionList"))["transitions"]]}
+
+
 async def set_preview(services: Services, ref: str) -> str:
     state = await services.obs.fresh()
     scene = resolver.find_scene(state, ref)
@@ -158,7 +177,7 @@ async def set_preview(services: Services, ref: str) -> str:
     return f"No preview: {scene.name}."
 
 
-async def _show_now(services: Services, scene: Scene) -> None:
+async def show_now(services: Services, scene: Scene) -> None:
     """No modo estúdio, o que muda dentro da cena no ar só aparece no próximo corte: corta para ela mesma."""
     state = services.obs.state
     if state.studio_mode and state.program == scene:
@@ -189,7 +208,7 @@ async def raise_gc(services: Services, scene: Scene) -> bool:
     async with services.building:
         if not await scenes.raise_gc(services.obs, scene):
             return False
-        await _show_now(services, scene)
+        await show_now(services, scene)
         return True
 
 
@@ -200,15 +219,15 @@ async def put_gc_on(services: Services, chosen: list[Scene]) -> list[str]:
         for scene in chosen:
             if await scenes.put_gc(services.obs, scene):
                 added.append(scene.name)
-                await _show_now(services, scene)
+                await show_now(services, scene)
     return added
 
 
 def radio_camera(state: ObsState, target: Scene | None = None) -> Scene | None:
-    """Cena que serve de referência do som da rádio: a câmera no ar, a câmera padrão ou, sem câmeras, a que estiver no ar.
-    `target` é a cena que vai receber o som: não serve de referência para ela mesma."""
+    """Cena que serve de referência do som da rádio: a câmera (ou a tela de programa) no ar, a câmera padrão ou, sem câmeras, a
+    que estiver no ar. `target` é a cena que vai receber o som: não serve de referência para ela mesma."""
     roles = settings_store.roles()
-    on_air = state.program if state.program in resolver.cameras(state, roles) else None
+    on_air = state.program if state.program in programs.base_scenes(state) else None
     options = (on_air, resolver.default_camera(state, roles), state.program)
     return next((scene for scene in options if scene is not None and scene != target), None)
 
@@ -230,7 +249,7 @@ async def carry_sound(services: Services, ref: str) -> str:
         settings_store.save(settings_store.KEY_SOUND_CHECK, measured)
     if not absent:
         return f"A cena '{scene.name}' já tinha o mesmo som de '{camera.name}'."
-    await _show_now(services, scene)
+    await show_now(services, scene)
     return f"Som da rádio colocado na cena '{scene.name}': {', '.join(source.name for source in absent)}."
 
 
@@ -261,7 +280,7 @@ async def use_layout(services: Services, name: str, fields: dict[str, str], *, s
     box, shown = layout.window_box(state.canvas), chosen or radio
     window = await scenes.window_changes(obs, scene, shown, box) if box and shown else {}
     await sound.carry(obs, needed, scene.uuid, window)
-    await _show_now(services, scene)
+    await show_now(services, scene)
     return f"A cena '{scene.name}' está pronta com o layout {layout.name}."
 
 
@@ -273,7 +292,7 @@ async def show_source(services: Services, scene_ref: str, source_ref: str, visib
     for item in items:
         if item.uuid == chosen.uuid:
             await enable_item(services.obs, scene.uuid, item.id, visible)
-    await _show_now(services, scene)
+    await show_now(services, scene)
     return f"'{chosen.name}' {'aparece' if visible else 'ficou escondida'} na cena '{scene.name}'."
 
 
@@ -362,12 +381,12 @@ async def adjust_audio(services: Services, ref: str, *, volume_db: float | None 
 
 
 async def measure_sound(services: Services, seconds: float = 1.5) -> SoundMeasure:
-    """Mede o som que está no ar e vê em que câmeras ele falta: ao cortar para elas, esse som pararia. O resultado fica
-    guardado, e o painel mostra em "Primeiros passos"."""
+    """Mede o som que está no ar e vê em que câmeras e telas de programa ele falta: ao cortar para elas, esse som pararia. O
+    resultado fica guardado, e o painel mostra em "Primeiros passos"."""
     check = await sound.measure(services.obs, seconds)
     state = await services.obs.fresh()
     reference, silent = radio_camera(state), {}  # havendo câmera, há referência
-    for camera in resolver.cameras(state, settings_store.roles()):
+    for camera in programs.base_scenes(state):
         if camera != reference and (absent := await sound.missing(services.obs, reference.uuid, camera.uuid)):
             silent[camera.name] = [source.name for source in absent]
     result = SoundMeasure(ok=check.ok, texto=check.text, faltam=silent)
@@ -451,6 +470,8 @@ async def removable_scene(services: Services, ref: str) -> Scene:
     scene = resolver.find_scene(state, ref)
     if resolver.role_of(state, settings_store.roles(), scene):
         raise ObsError(f"A cena '{scene.name}' é usada pelo sistema e não pode ser apagada por aqui.")
+    if used := programs.with_scene(scene.uuid, scene.name):
+        raise ObsError(f"A cena '{scene.name}' é a tela do programa '{used[0].name}': troque a cena dele antes de apagar.")
     if scene.uuid in await scenes_inside(services.obs, state.program):
         raise ObsError(f"A cena '{scene.name}' está no ar: troque de cena antes de apagar.")
     return scene

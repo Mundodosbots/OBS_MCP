@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% import "_ui.html" as ui with context %}
 {% block title %}Auditoria{% endblock %}
-{% set ORIGENS = {'painel': 'painel', 'mcp': 'Claude ou outro programa', 'automacao': 'modo automático', 'obs': 'OBS', 'link': 'link de envio', 'sistema': 'sistema'} %}
+{% set ORIGENS = {'painel': 'painel', 'mcp': 'Claude, ChatGPT ou outro programa', 'automacao': 'modo automático', 'obs': 'OBS', 'link': 'link de envio', 'sistema': 'sistema'} %}
 {% block content %}
 <h1>Quem fez o quê</h1>
 <form method="get" action="/auditoria" class="card">
   <div class="form-grid">
+    {{ ui.escolher('Mostrar', 'mostrar', [('', 'Tudo'), ('mudancas', 'Sem as consultas, só o que foi feito')], filtros.mostrar) }}
     {{ ui.escolher('Origem', 'origem', [('', 'Todas')] + ORIGENS.items()|list, filtros.origem) }}
     {{ ui.campo('Usuário', 'usuario', filtros.usuario) }}
     {{ ui.campo('Ação contém', 'acao', filtros.acao) }}

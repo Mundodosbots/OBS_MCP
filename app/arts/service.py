@@ -244,11 +244,14 @@ async def use_in_sponsor(art_id: int, sponsor_id: int, *, as_logo: bool = False,
     with path.open("rb") as content:
         if as_logo:
             sponsor = await sponsors.save_logo(sponsor_id, path.name, content, media)
-            return f"'{art.name}' agora é o logo de '{sponsor.name}'."
+            return f"'{art.name}' agora é o logo de '{sponsor.name}'." + (
+                "" if sponsor.active else " Ele está desativado: não aparece até ser ativado.")
         sponsor = await sponsors.save_material_file(sponsor_id, path.name, content, media)
     if activate:
         sponsor = sponsors.set_active(sponsor_id, True)
-    if sponsor.active:
+    if not sponsor.on_full:
+        status = "Mas ele é só dos cards das telas: para entrar em tela cheia, ligue 'tela cheia' no cadastro"
+    elif sponsor.active:
         status = "Está ativo e entra no rodízio" + ("" if sponsors.is_valid_on(sponsor, now_local().date())
                                                     else " quando chegar a data de validade")
     else:

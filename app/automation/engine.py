@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -37,6 +37,7 @@ from app.obs.scenes import NotPrepared
 from app.obs.service import ObsService
 from app.obs.state import ObsState, Scene
 from app.obs.switcher import DRY_CUT, OperatorTookOver
+from app.programs import service as programs
 from app.sponsors import service as sponsors
 from app.tasks import BackgroundTasks
 from app.timeutil import now_local, now_utc
@@ -80,6 +81,7 @@ class Insertion:
     title: str = ""
     news_id: int | None = None
     sponsor: Sponsor | None = None
+    program: str | None = None  # o de quando ela começou: no fim, já pode ser outro
     started_at: datetime = field(default_factory=now_utc)
 
 
@@ -92,6 +94,7 @@ class Slot:
     reason: str = ""
     prepared: PreparedNews | None = None
     preparing: bool = False
+    since: datetime | None = None  # patrocinador com intervalo próprio: de quando se conta o primeiro
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,8 @@ class AutomationEngine:
         self.current: Insertion | None = None
         self.events: list[Event] = []
         self.slots: dict[tuple[datetime, str], Slot] = {}
+        self.timed: dict[int, Slot] = {}  # patrocinadores (id) com intervalo próprio, fora do rodízio do bloco
+        self.on_panic: Callable[[], Awaitable[Any]] | None = None  # o que mais tem de sair do ar no botão de pânico
         self.now = now_local  # substituível nos testes
         self._last_tick: datetime | None = None
         self._abort_reason = ""
@@ -198,6 +203,7 @@ class AutomationEngine:
         elif mode == Mode.LIGADO and not resumed:
             self.activated_at = self.now()
             self.slots.clear()
+            self.timed.clear()
         self._persist()
         self._event(f"Modo: {MODE_LABELS[mode]}" + (f" ({reason})" if reason else ""),
                     "alerta" if mode == Mode.PAUSADO_MANUAL else "info")
@@ -293,6 +299,8 @@ class AutomationEngine:
                 await self._settle(camera)
             if not state.connected:
                 raise ObsOffline(state.error)
+            if self.on_panic:
+                await self.on_panic()
             if camera is None:
                 raise ObsError("nenhuma câmera padrão disponível no OBS")
             if (await self.obs.refresh()).program != camera:
@@ -369,11 +377,13 @@ class AutomationEngine:
                 times = scheduler.slot_times(start, kind, cfg)
                 if scheduler.enabled(kind, cfg) and (self.activated_at is None or times.due >= self.activated_at):
                     self._handle_slot(times, self.slots.setdefault((start, kind), Slot()), now, cfg)
+        self._handle_timed(now, cfg)
 
     def _clock_went_back(self, now: datetime) -> None:
         """O PC estava adiantado e o relógio foi acertado: os horários que vêm agora já constavam como feitos, e as
         esperas contadas pela hora errada durariam até ela chegar de novo."""
         self.slots.clear()
+        self.timed.clear()
         self.pauses = []
         self.last_insertion_end = self.last_manual_at = None
         self.activated_at, self.paused_at = self.activated_at and now, self.paused_at and now
@@ -382,6 +392,9 @@ class AutomationEngine:
     def _handle_slot(self, times: scheduler.SlotTimes, slot: Slot, now: datetime,
                      cfg: settings_store.AutomationConfig) -> None:
         if slot.status != "pendente":
+            return
+        if now >= times.due and not self._wanted(times.kind, now):
+            slot.status = "concluido"  # é assim que a rádio quer: não é falha, e não vira registro
             return
         if now >= times.deadline:
             slot.status = "concluido"
@@ -410,6 +423,43 @@ class AutomationEngine:
             return
         slot.status = "executando"
         self._start(Insertion(times.kind, "automatico", times.block), slot=slot, prepared=slot.prepared)
+
+    @staticmethod
+    def _wanted(kind: str, now: datetime) -> bool:
+        """O programa de agora aceita esta inserção?"""
+        program = programs.current(now).program
+        if kind == "noticia":
+            return program is None or program.news
+        return (program is None or program.sponsors) and not sponsors.rotation_is_empty_on_purpose(now)
+
+    def _handle_timed(self, now: datetime, cfg: settings_store.AutomationConfig) -> None:
+        """Patrocinadores com intervalo próprio ("a cada 15 minutos"): cada um tem o relógio dele, que começa a contar quando o
+        programa dele começa. Os do rodízio do bloco seguem à parte."""
+        program = programs.current(now).program
+        wanted = cfg.patrocinador_ativo and (program is None or program.sponsors)
+        waiting = {s.id: s for s in sponsors.with_own_interval(now)} if wanted else {}
+        self.timed = {number: self.timed.get(number) or Slot(since=now) for number in waiting}
+
+        def due(sponsor: Sponsor) -> datetime:
+            started = self.timed[sponsor.id].since
+            shown = sponsor.last_shown_at if sponsor.last_shown_at and sponsor.last_shown_at <= now else started
+            return max(started, shown) + timedelta(minutes=sponsor.gap_min)
+
+        for sponsor in sorted(waiting.values(), key=due):
+            slot = self.timed[sponsor.id]
+            if now < due(sponsor) or slot.status == "executando":
+                continue
+            if slot.last_attempt and (now - slot.last_attempt).total_seconds() < cfg.intervalo_tentativa_s:
+                continue
+            slot.last_attempt = now
+            try:
+                self._check("patrocinador", automatic=True, sponsor=sponsor)
+            except PreconditionFailed as exc:
+                slot.reason = str(exc)
+                continue
+            slot.status = "executando"
+            self._start(Insertion("patrocinador", "automatico", sponsor=sponsor), slot=slot)
+            return
 
     async def _prepare(self, slot: Slot) -> None:
         """Escolhe a notícia e baixa a foto antes da hora."""
@@ -440,27 +490,28 @@ class AutomationEngine:
             needed.append("card" if sponsor.material_type == "card" else "patrocinio")
         if found := [problems[role] for role in needed if role in problems]:
             raise PreconditionFailed("; ".join(found))
-        if state.program not in resolver.cameras(state, roles):
-            raise PreconditionFailed(f"a cena no ar não é uma câmera (é '{state.program.name if state.program else '—'}')")
+        if state.program not in programs.base_scenes(state):
+            raise PreconditionFailed("a cena no ar não é uma câmera nem a tela de um programa (é "
+                                     f"'{state.program.name if state.program else '—'}')")
         if not automatic:
             return
         if self.last_insertion_end is not None:
             wait = cfg.intervalo_minimo_entre_insercoes_s - (now_utc() - self.last_insertion_end).total_seconds()
             if wait > 0:
                 raise PreconditionFailed(f"o intervalo mínimo entre inserções é de {cfg.intervalo_minimo_entre_insercoes_s} s")
-        if kind == "patrocinador" and sponsors.next_in_rotation() is None:
+        if kind == "patrocinador" and sponsor is None and sponsors.next_in_rotation(now=self.now()) is None:
             raise PreconditionFailed(self._no_sponsor())
 
     @staticmethod
     def _no_sponsor() -> str:
         failing = ", ".join(s.name for s in sponsors.failing_sponsors())
         return f"nenhum patrocinador pronto; com defeito no material: {failing}" if failing else \
-            "nenhum patrocinador ativo, dentro da validade e com material"
+            "nenhum patrocinador ativo, dentro da validade, com material e que possa entrar neste programa"
 
     def _camera_on_air(self) -> Scene:
         camera = self.obs.state.program
-        if camera is None or camera not in resolver.cameras(self.obs.state, settings_store.roles()):
-            raise PreconditionFailed("a cena no ar não é uma câmera")
+        if camera is None or camera not in programs.base_scenes(self.obs.state):
+            raise PreconditionFailed("a cena no ar não é uma câmera nem a tela de um programa")
         return camera
 
     # ------------------------------------------------------------- inserção
@@ -469,17 +520,31 @@ class AutomationEngine:
         self._start(Insertion("noticia", "manual", news_id=news_id))
         return "A notícia vai entrar no ar (o resultado aparece em Exibições)."
 
-    def insert_sponsor_now(self, sponsor_id: int | None = None) -> str:
-        """Um escolhido entra mesmo que esteja de lado por defeito: pode ter sido consertado."""
-        sponsor = sponsors.get_sponsor(sponsor_id) if sponsor_id else sponsors.next_in_rotation()
+    def ready_news(self, news_id: int | None = None) -> str:
+        """Título da notícia que entraria agora, ou o motivo de não dar."""
+        self._check("noticia", automatic=False)
+        candidates, reason = news.choose_news(news_id)
+        if not candidates:
+            raise PreconditionFailed(reason)
+        return candidates[0].title
+
+    def ready_sponsor(self, sponsor_id: int | None = None) -> Sponsor:
+        """O patrocinador que entraria agora, ou o motivo de não dar. Um escolhido entra mesmo que esteja de lado por
+        defeito: pode ter sido consertado."""
+        sponsor = sponsors.get_sponsor(sponsor_id) if sponsor_id else sponsors.next_in_rotation(now=self.now())
         if sponsor is None:
             raise PreconditionFailed("patrocinador não encontrado" if sponsor_id else self._no_sponsor())
         self._check("patrocinador", automatic=False, sponsor=sponsor)
+        return sponsor
+
+    def insert_sponsor_now(self, sponsor_id: int | None = None) -> str:
+        sponsor = self.ready_sponsor(sponsor_id)
         self._start(Insertion("patrocinador", "manual", sponsor=sponsor if sponsor_id else None))
         return f"O patrocinador '{sponsor.name}' vai entrar no ar (o resultado aparece em Exibições)."
 
     def _start(self, item: Insertion, *, slot: Slot | None = None, prepared: PreparedNews | None = None) -> None:
         self.current, self._abort_reason, self._abort_to = item, "", None
+        item.program = self._program_name()
         self.airing.reached_air = False
         work = self._air_news(item, prepared) if item.kind == "noticia" else self._air_sponsor(item)
         self._insertion = self._tasks.spawn(self._insert(item, work, slot), f"insercao-{item.kind}")
@@ -553,7 +618,7 @@ class AutomationEngine:
         chosen = item.sponsor is not None
         waiting: dict[int, tuple[Sponsor, str]] = {}  # os que dependem de uma cena do sistema que falta no OBS
         while True:
-            sponsor = item.sponsor if chosen else sponsors.next_in_rotation(skip=waiting)
+            sponsor = item.sponsor if chosen else sponsors.next_in_rotation(skip=waiting, now=self.now())
             if sponsor is None:
                 item.title, item.sponsor = "", None
                 raise PreconditionFailed(next((reason for _s, reason in waiting.values()), "") or self._no_sponsor())
@@ -614,11 +679,16 @@ class AutomationEngine:
             self.airing.adopt(scene)
 
     # ------------------------------------------------------------- registro
+    def _program_name(self) -> str:
+        program = programs.current(self.now()).program
+        return program.name if program else settings_store.gc().programa
+
     def _record(self, item: Insertion, result: str, reason: str, seconds: float | None = None) -> None:
         with db_session() as session:
             session.add(DisplayLog(
                 started_at=item.started_at, ended_at=now_utc(), kind=item.kind, trigger=item.trigger,
                 item_title=item.title[:500], news_id=item.news_id, sponsor_id=item.sponsor.id if item.sponsor else None,
-                sponsor_name=item.sponsor.name if item.sponsor else "", program_name=settings_store.gc().programa,
+                sponsor_name=item.sponsor.name if item.sponsor else "",
+                program_name=self._program_name() if item.program is None else item.program,
                 result=result, reason=reason[:2000], block_start=item.block, duration_s=round(seconds, 1) if seconds else None,
             ))

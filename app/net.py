@@ -37,7 +37,7 @@ async def resolve_host(host: str, port: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
-async def _public_addresses(url: httpx.URL) -> list[str]:
+async def public_addresses(url: httpx.URL) -> list[str]:
     if url.scheme not in ("http", "https") or not url.host:
         raise DownloadError("O link precisa começar com http:// ou https://.")
     if url.userinfo:
@@ -57,7 +57,7 @@ async def _public_addresses(url: httpx.URL) -> list[str]:
 async def _open(client: httpx.AsyncClient, url: httpx.URL) -> httpx.Response:
     """Abre o link num dos IPs conferidos. Se um não atender, tenta o seguinte."""
     error: Exception | None = None
-    for address in await _public_addresses(url):
+    for address in await public_addresses(url):
         request = client.build_request("GET", url.copy_with(host=address), headers={"Host": url.netloc.decode("ascii")},
                                        extensions={"sni_hostname": url.raw_host.decode("ascii")})
         try:

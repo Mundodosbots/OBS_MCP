@@ -44,6 +44,7 @@ def _fmt_iso(value: str | None, pattern: str = "%d/%m %H:%M:%S") -> str:
     return fmt_local(datetime.fromisoformat(value), pattern) if value else "—"
 
 
+templates.env.policies["json.dumps_kwargs"] = {"ensure_ascii": False}  # na auditoria, "São João" com os acentos
 templates.env.globals.update(fmt=fmt_local, fmt_iso=_fmt_iso, versao=__version__, static_v=_static_version(),
                              PERMISSOES=PERMISSIONS, PAPEIS=ROLE_LABELS)
 
@@ -55,6 +56,7 @@ EXPIRED = "Formulário expirado. Tente de novo."
 NAV = [
     ("/", "Início", ("ver_estado",)),
     ("/controle", "Controle", ("cortar_cameras", "cenas_fontes", "transmissao", "gravacao", "audio")),
+    ("/telas", "Telas e programas", ("telas", "programas")),
     ("/gc", "GC", ("gc",)),
     ("/noticias", "Notícias", ("noticias",)),
     ("/patrocinadores", "Patrocinadores", ("patrocinadores",)),

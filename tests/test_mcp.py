@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import html
 import io
 import json
 from datetime import timedelta
 
+import httpx
 import pytest
 from PIL import Image
 
@@ -16,7 +18,7 @@ from app.db.session import db_session
 from app.mcp.registry import TOOLS
 from app.sponsors import service as sponsors
 from app.timeutil import now_utc
-from tests.conftest import Gate, configure, eventually, make_token, make_user, prepare_obs
+from tests.conftest import Gate, configure, eventually, fixture_bytes, login, make_token, make_user, prepare_obs
 
 HEADERS = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080"><rect width="1920" height="1080" fill="#123"/></svg>'
@@ -65,6 +67,18 @@ def _failure(client, name: str, arguments: dict) -> str:
     result = call(client, client.token, name, arguments)
     assert result.get("isError"), text_of(result)
     return text_of(result)
+
+
+def test_auditoria_diz_o_que_foi_feito(agent):
+    """Quem lê a auditoria quer a frase, e não o pacote de dados; e pode esconder quem só consultou."""
+    agent.use("listar_cenas")
+    agent.use("cadastrar_patrocinador", nome="Padaria São João", tela_cheia=False)
+    assert login(agent, "diretora").status_code == 303
+    everything, changes = agent.get("/auditoria").text, agent.get("/auditoria?mostrar=mudancas").text
+    assert "listar_cenas" in everything and "listar_cenas" not in changes and '"Padaria São João"' in html.unescape(changes)
+    with db_session() as session:
+        row = session.query(AuditLog).filter_by(action="cadastrar_patrocinador").one()
+        assert row.detail.startswith("Patrocinador 'Padaria São João' cadastrado") and "{" not in row.detail
 
 
 # -------------------------------------------------------------------- acesso
@@ -180,6 +194,62 @@ def test_pergunta_do_pedido_avancado_traz_nomes(agent):
     assert PENDING in text_of(missing)  # quem diz que não existe é o OBS, na hora de executar
 
 
+@pytest.mark.parametrize("output", ["a transmissão", "a gravação"])
+def test_com_alguem_vendo_mexer_no_ar_so_com_o_sim(agent, output):
+    """Parado, o Claude faz direto. Com a transmissão ou a gravação ligada, o que aparece só muda com o sim."""
+    sim = agent.sim
+    title = sim.add_input("Título", "text_gdiplus", sim.scene("CAM FRENTE"), text="Bom dia")
+    sim.add_input("Foto", "image_source", sim.scene("CAM FRENTE"), file="")
+    video = sim.add_input("Vinheta", "ffmpeg_source", sim.scene("CAM FRENTE"), local_file="C:/v.mp4")
+    draft = sim.add_input("Rascunho", "text_gdiplus", sim.scene("CAM LADO"), text="")
+    with db_session() as session:
+        session.add(NewsItem(guid="1", title="Ponte nova", link="https://portal.exemplo.test/1", published_at=now_utc()))
+    padaria = sponsors.create_sponsor({"name": "Padaria Exemplo", "material_type": "card", "active": True})
+    agent.use("por_gc_na_cena")
+    changes = [
+        ("cortar_para", {"cena": "cam lado"}, "pôr no ar a cena 'CAM LADO'"),
+        ("mostrar_fonte", {"cena": "CAM FRENTE", "fonte": "título", "visivel": False}, "esconder 'Título' na cena 'CAM FRENTE'"),
+        ("definir_texto", {"fonte": "título", "texto": "Boa tarde"}, "escrever «Boa tarde» em 'Título'"),
+        ("definir_imagem", {"fonte": "Foto", "imagem": ""}, "tirar a imagem de 'Foto'"),
+        ("controlar_midia", {"fonte": "Vinheta", "acao": "parar"}, "parar 'Vinheta'"),
+        ("ajustar_audio", {"fonte": "vinheta", "volume_db": -10, "ligado": False}, "pôr o volume em -10 dB e DESLIGAR o som de"),
+        ("levar_som_para_cena", {"cena": "CAM FRENTE"}, "som da rádio que falta na cena 'CAM FRENTE'"),
+        ("por_gc_na_cena", {}, "pôr o GC por cima de todas as câmeras"),
+        ("por_gc_na_cena", {"cena": "frente"}, "pôr o GC por cima na cena 'CAM FRENTE'"),
+        ("configurar_gc", {"programa": "Manhã", "relogio": False}, "desligar o relógio, pôr o nome do programa como «Manhã»"),
+        ("inserir_noticia_agora", {}, "a notícia «Ponte nova»"),
+        ("inserir_patrocinador_agora", {"id": padaria.id}, "o patrocinador 'Padaria Exemplo'"),
+    ]
+    agent.use("iniciar_transmissao" if output == "a transmissão" else "iniciar_gravacao")
+    for name, arguments, words in changes:
+        asked = call(agent, agent.token, name, arguments)
+        assert PENDING in text_of(asked), f"{name}: {text_of(asked)}"
+        question = asked["structuredContent"]["pergunta"]
+        assert words in question and f"com {output} ligada" in question, question
+    assert sim.on_screen == "CAM FRENTE" and title.settings["text"] == "Bom dia" and not video.muted
+    assert {"Título", "GC (página)"} <= set(sim.shown_names()) and settings_store.gc().relogio
+    # o que está errado aparece antes de perguntar, e o que ninguém está vendo muda direto
+    assert "notícia não encontrada" in agent.fails("inserir_noticia_agora", id=99)
+    assert "patrocinador não encontrado" in agent.fails("inserir_patrocinador_agora", id=99)
+    assert PENDING not in text_of(call(agent, agent.token, "definir_texto", {"fonte": "Rascunho", "texto": "Olá"}))
+    assert draft.settings["text"] == "Olá"
+    # com o sim, faz
+    agent.use("definir_texto", fonte="título", texto="Boa tarde")
+    assert title.settings["text"] == "Boa tarde"
+    agent.use("cortar_para", cena="cam lado")
+    assert sim.on_screen == "CAM LADO"
+    assert PENDING not in text_of(call(agent, agent.token, "cortar_para", {"cena": "CAM LADO"}))  # já está no ar: nada muda
+
+
+def test_parado_faz_direto(agent):
+    title = agent.sim.add_input("Título", "text_gdiplus", agent.sim.scene("CAM FRENTE"), text="Bom dia")
+    for name, arguments in (("definir_texto", {"fonte": "Título", "texto": "Boa tarde"}), ("por_gc_na_cena", {}),
+                            ("configurar_gc", {"programa": "Manhã"}), ("cortar_para", {"cena": "CAM LADO"})):
+        done = call(agent, agent.token, name, arguments)
+        assert not done.get("isError") and PENDING not in text_of(done), f"{name}: {text_of(done)}"
+    assert title.settings["text"] == "Boa tarde" and agent.sim.on_screen == "CAM LADO"
+
+
 def test_argumentos_invalidos_em_portugues(agent):
     assert "Argumentos inválidos" in agent.fails("ajustar_audio", fonte="Áudio da mesa", volume_db=12)
     assert "Argumentos inválidos" in agent.fails("cortar_para")
@@ -223,6 +293,9 @@ def test_todas_as_ferramentas_funcionam(agent):
     use("colocar_preview", cena="CAM LADO")
     agent.portal.call(eventually, lambda: sim.scenes[sim.preview].name == "CAM LADO")
     use("funcao_obs", pedido="SetStudioModeEnabled", dados={"studioModeEnabled": False})
+    assert json.loads(use("escolher_transicao", nome="esmaecer", duracao_ms=500))["duracao_ms"] == 500
+    agent.portal.call(eventually, lambda: sim.transition == "Esmaecer")
+    use("escolher_transicao", nome="Cortar")
 
     # fontes, som e layouts
     use("definir_texto", fonte="Título", texto="Boa tarde")
@@ -274,6 +347,9 @@ def test_todas_as_ferramentas_funcionam(agent):
     with db_session() as session:
         session.add(NewsItem(guid="1", title="Ponte nova", link="https://portal.exemplo.test/1", image_url="https://x.test/a.jpg",
                              published_at=now_utc() - timedelta(minutes=5)))
+    agent.services.collector._transport = httpx.MockTransport(
+        lambda _request: httpx.Response(200, content=fixture_bytes("destaques_feed.xml")))
+    assert "Coleta feita" in use("buscar_noticias")
     news = json.loads(use("listar_noticias"))["noticias"][0]["id"]
     use("bloquear_noticia", id=news)
     use("desbloquear_noticia", id=news)
@@ -287,12 +363,27 @@ def test_todas_as_ferramentas_funcionam(agent):
         agent.portal.call(eventually, lambda: engine.current is None and not engine.busy)
         assert sim.on_screen == "CAM FRENTE"
     assert json.loads(use("historico_exibicoes"))["resumo"] == {"exibido": 2}
+    asked = json.loads(use("escolher_cameras", cameras=[{"cena": "cam lado", "imagem": "Webcam da frente"}, {"cena": "CAM FRENTE"}],
+                           padrao="cam frente"))
+    assert asked["cameras"][0] == {"cena": "CAM LADO", "imagem": "Webcam da frente"} and asked["padrao"] == "CAM FRENTE"
+    assert "precisa estar na lista" in agent.fails("escolher_cameras", cameras=[{"cena": "CAM LADO"}], padrao="CAM FRENTE")
+    assert "cena do sistema" in agent.fails("escolher_cameras", cameras=[{"cena": "GC"}])
+    assert json.loads(use("escolher_cameras"))["cameras"] == asked["cameras"]  # sem lista, só mostra
     use("configurar_automacao", alteracoes={"noticia_duracao_s": 25})
     assert settings_store.automation().noticia_duracao_s == 25
     use("ligar_modo_automatico")
     assert json.loads(use("modo_automatico_status"))["estado"] == "LIGADO"
     use("desligar_modo_automatico")
     use("botao_panico")
+    use("remover_arte", id=art)
+    use("remover_patrocinador", id=sponsor)
+    assert json.loads(use("listar_patrocinadores"))["patrocinadores"] == []
+    done = json.loads(use("ver_auditoria", acao="remover_", limite=5))["registros"]
+    assert [(row["quem"], row["acao"], row["resultado"]) for row in done] == [
+        ("diretora", f"remover_{what}", result) for what in ("patrocinador", "arte") for result in ("ok", "pendente")]
+    for with_reads in (False, True):
+        shown = {row["acao"] for row in json.loads(use("ver_auditoria", limite=200, com_consultas=with_reads))["registros"]}
+        assert ("listar_cenas" in shown) is with_reads and "cortar_para" in shown
 
     # transmissão, gravação e limpeza
     for begin, end, field in (("iniciar_transmissao", "parar_transmissao", "streaming"),
@@ -311,7 +402,9 @@ def test_todas_as_ferramentas_funcionam(agent):
     assert "AVULSA" not in {s.name for s in sim.scenes.values()}
     assert "32.2.2" in use("funcao_obs", pedido="GetVersion")
 
-    assert set(TOOLS) - used == {"importar_arte_url"}  # precisa da internet: coberta em test_artes.py
+    # as de telas e programas: test_mcp_telas.py; as que precisam da internet: test_artes.py
+    others = {tool.name for tool in TOOLS.values() if tool.handler.__module__.endswith((".telas", ".programas"))}
+    assert set(TOOLS) - used - others == {"importar_arte_url", "receber_arquivos"}
     with db_session() as session:
         assert {row.action for row in session.query(AuditLog).filter_by(source="mcp")} >= used
 
@@ -321,6 +414,8 @@ def test_com_o_obs_fechado_tudo_responde_com_o_motivo(agent):
     agent.portal.call(agent.services.obs._publish, type(agent.services.obs.state)(error="O OBS está fechado."))
     assert json.loads(agent.use("estado_geral"))["obs"] == {"conectado": False, "erro": "O OBS está fechado."} | {
         k: v for k, v in json.loads(agent.use("estado_geral"))["obs"].items() if k not in ("conectado", "erro")}
+    assert "Guardado" in agent.use("configurar_gc", programa="Manhã Exemplo")  # vai para a tela quando o OBS abrir
+    assert settings_store.gc().programa == "Manhã Exemplo"
     for name, arguments in (("cortar_para", {"cena": "CAM LADO"}), ("listar_cenas", {}), ("preparar_cenas", {}),
                             ("definir_texto", {"fonte": "x", "texto": "y"}), ("medir_som", {}), ("saude_transmissao", {})):
         assert "O OBS está fechado." in agent.fails(name, **arguments), name

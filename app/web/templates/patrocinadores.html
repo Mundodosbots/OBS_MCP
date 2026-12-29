@@ -2,23 +2,23 @@
 {% import "_ui.html" as ui with context %}
 {% block title %}Patrocinadores{% endblock %}
 {% macro dia(iso) %}{{ iso.split('-')|reverse|join('/') }}{% endmacro %}
-{% set CORES = {'ok': 'ok', 'inativo': '', 'com defeito': 'danger'} %}
+{% set CORES = {'ok': 'ok', 'só nos cards': 'ok', 'inativo': '', 'com defeito': 'danger'} %}
 {% block content %}
 <div class="title-row">
   <h1>Patrocinadores</h1>
   <a class="btn primary" href="/patrocinadores/novo">Novo patrocinador</a>
 </div>
-<p class="muted">Próximo da vez: <b>{{ proximo or 'nenhum está pronto para entrar' }}</b></p>
+<p class="muted">Próximo da vez: <b>{{ proximo or 'ninguém no rodízio agora' }}</b></p>
 <section class="card table-wrap">
   <table class="cards">
     <tr><th>Nome</th><th>Material</th><th>Validade</th><th>Exibições</th><th>Situação</th><th></th></tr>
     {% for p in patrocinadores %}
     <tr>
-      <td><a href="/patrocinadores/{{ p.id }}">{{ p.nome }}</a></td>
+      <td><a href="/patrocinadores/{{ p.id }}">{{ p.nome }}</a>{% if p.programas != 'todos' %}<br><span class="muted">só em {{ p.programas|join(', ') }}</span>{% endif %}</td>
       <td class="muted">{{ tipos[p.tipo_material].split(' (')[0] }}</td>
       <td class="muted" data-label="Validade">{% if p.validade.inicio and p.validade.fim %}{{ dia(p.validade.inicio) }} a {{ dia(p.validade.fim) }}{% elif p.validade.fim %}até {{ dia(p.validade.fim) }}{% elif p.validade.inicio %}desde {{ dia(p.validade.inicio) }}{% else %}sempre{% endif %}</td>
       <td data-label="Exibições">{{ p.exibicoes }}{% if p.ultima_exibicao %} <span class="muted">(última {{ p.ultima_exibicao }})</span>{% endif %}</td>
-      <td><span class="badge {{ CORES.get(p.situacao, 'warn') }}">{{ 'no rodízio' if p.situacao == 'ok' else p.situacao }}</span>{% if p.defeito %}<br><span class="muted">{{ p.defeito }}{% if p.fora_do_rodizio_ate %} Tenta de novo às {{ p.fora_do_rodizio_ate }}.{% endif %}</span>{% endif %}</td>
+      <td><span class="badge {{ CORES.get(p.situacao, 'warn') }}">{{ p.situacao if p.situacao != 'ok' else 'a cada %d min'|format(p.a_cada_min) if p.a_cada_min else 'no rodízio' }}</span>{% if p.defeito %}<br><span class="muted">{{ p.defeito }}{% if p.fora_do_rodizio_ate %} Tenta de novo às {{ p.fora_do_rodizio_ate }}.{% endif %}</span>{% endif %}</td>
       <td><div class="actions">
         {{ ui.acao('/patrocinadores/%d/ativo' % p.id, 'Desativar' if p.ativo else 'Ativar', 'small', campos={'ativo': '0' if p.ativo else '1'}) }}
         <a class="btn small" href="/patrocinadores/{{ p.id }}">Editar</a>

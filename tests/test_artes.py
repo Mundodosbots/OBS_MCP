@@ -14,13 +14,17 @@ import pytest
 from PIL import Image
 from sqlalchemy import select
 
-from app import control, net
+from app import control, net, settings_store
 from app.arts import render
 from app.arts import service as arts
 from app.auth.permissions import SYSTEM_PRINCIPAL
 from app.db.models import Art, AuditLog, UploadLink, User
 from app.db.session import db_session
 from app.obs.client import ObsError
+from app.programs import items
+from app.programs import service as programs
+from app.screens import service as screens
+from app.settings_store import RadioConfig
 from app.sponsors import service as sponsors
 from app.timeutil import now_utc
 from app.web.deps import EXPIRED
@@ -108,6 +112,28 @@ async def test_importar_de_um_link_publico(env, monkeypatch):
     monkeypatch.setattr(arts, "fetch_public", fetch)
     art = await arts.add_from_url("https://fotos.exemplo.com/a.png", "Fachada", principal=SYSTEM_PRINCIPAL)
     assert (art.name, art.kind, arts.ORIGINS[art.origin]) == ("Fachada", "imagem", "Baixada de um link")
+
+
+def test_anexos_da_conversa_do_chatgpt(agent, monkeypatch):
+    """O ChatGPT manda o endereço de cada anexo. Um que não serve não estraga os outros."""
+    async def fetch(url, *, max_bytes):  # noqa: ARG001
+        if "ruim" in url:
+            raise net.DownloadError("O servidor respondeu 403.")
+        return image_bytes()
+
+    monkeypatch.setattr(arts, "fetch_public", fetch)
+    files = [{"download_url": f"https://files.exemplo.com/{name}?se=2026&sig=AbreOArquivo%3D", "file_id": name,
+              "mime_type": "image/png", "file_name": name} for name in ("fachada.png", "ruim.png")]
+    result = call(agent, agent.token, "receber_arquivos", {"arquivos": files})
+    assert "'fachada'" in text_of(result) and "ruim: " in text_of(result) and "403" in text_of(result)
+    assert [c["type"] for c in result["content"]] == ["text", "image"] and [a.name for a in arts.list_arts()] == ["fachada"]
+    named = text_of(call(agent, agent.token, "receber_arquivos", {"arquivos": files[:1], "nome": "Loja"}))
+    assert "'Loja'" in named
+    refused = call(agent, agent.token, "receber_arquivos", {"arquivos": files[1:]})
+    assert refused["isError"] and "pedir_imagem" in text_of(refused)
+    with db_session() as session:  # a assinatura do endereço é o que abre o anexo: não fica na auditoria
+        rows = session.scalars(select(AuditLog).where(AuditLog.action == "receber_arquivos")).all()
+        assert len(rows) == 3 and not any("AbreOArquivo" in json.dumps(row.args) for row in rows)
 
 
 async def test_imagem_do_obs_so_da_internet_ou_deste_pc(env, tmp_path, monkeypatch):
@@ -345,6 +371,41 @@ def test_tela_de_artes(panel):
     assert act(panel, "/artes/1/excluir").startswith("ok")
     assert arts.list_arts() == [] and not stored.exists()
     assert Path(sponsors.get_sponsor(sponsor.id).logo_path).is_file()
+
+
+def test_arte_em_uso_nao_e_apagada(panel):
+    """A tela lê a imagem na biblioteca: apagada, ficaria um buraco no ar."""
+    token = make_token(1)
+
+    def add(name: str) -> int:
+        return arts._store(image_bytes(), name, origin="enviada", principal=SYSTEM_PRINCIPAL).id
+
+    free, on_screen, of_item, of_program, logo = (add(name) for name in ("Livre", "Fundo", "Produto", "Feira", "Marca"))
+    screen = screens.create("Ao vivo", html=f'<img src="arte:{on_screen}">')
+    items.save([(None, {"list_name": "produtos", "title": "Mel", "image_id": of_item})])
+    programs.save(None, {"name": "Feira", "image_id": of_program})
+    settings_store.save(settings_store.KEY_RADIO, RadioConfig(logo=logo))
+    for number, place in ((on_screen, "a tela 'Ao vivo'"), (of_item, "o item 'Mel'"), (of_program, "o programa 'Feira'"),
+                          (logo, "o logo da rádio")):
+        refused = call(panel, token, "remover_arte", {"id": number})
+        assert refused["isError"] and f"está em uso: {place}" in text_of(refused)  # antes de perguntar
+        assert act(panel, f"/artes/{number}/excluir").startswith("erro") and arts.get_art(number)
+    screens.save_version(screen.id, "<p>sem imagem</p>")
+    assert act(panel, f"/artes/{on_screen}/excluir").startswith("ok")
+    assert PENDING in text_of(call(panel, token, "remover_arte", {"id": free}))
+    assert "excluída" in text_of(call(panel, token, "remover_arte", {"id": free, "confirmado": True}))
+    assert {art.id for art in arts.list_arts()} == {of_item, of_program, logo}
+
+
+async def test_o_que_falta_para_a_arte_aparecer(env):
+    """A resposta diz o que ainda impede de aparecer: desativado, ou só dos cards."""
+    art = arts._store(image_bytes(), "Oferta", origin="criada", principal=SYSTEM_PRINCIPAL).id
+    sponsor = sponsors.create_sponsor({"name": "Mercado Exemplo", "active": False}).id
+    assert "desativado" in await arts.use_in_sponsor(art, sponsor, as_logo=True)
+    assert "entra no rodízio" in await arts.use_in_sponsor(art, sponsor)
+    sponsors.update_sponsor(sponsor, {"on_full": False})
+    assert "só dos cards" in await arts.use_in_sponsor(art, sponsor)
+    assert (await arts.use_in_sponsor(art, sponsor, as_logo=True)).endswith("'Mercado Exemplo'.")
 
 
 def test_artes_antigas_ficam_na_pagina_seguinte(panel, monkeypatch):

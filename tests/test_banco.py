@@ -7,6 +7,7 @@ import threading
 from contextlib import closing
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import Engine, event
@@ -14,7 +15,7 @@ from sqlalchemy import Engine, event
 from app import ops
 from app.arts import service as arts
 from app.db.base import Base
-from app.db.migrate import upgrade_to_head
+from app.db.migrate import alembic_config, upgrade_to_head
 from app.db.models import Art, DisplayLog
 from app.db.session import db_session, get_engine
 from app.sponsors import service as sponsors
@@ -59,6 +60,24 @@ def test_atualizacao_espera_o_servico_antigo_terminar_de_gravar(tmp_path):
     upgrade_to_head(f"sqlite:///{path.as_posix()}")
     release.join()
     assert "sponsors" in tables(path)
+
+
+def test_quem_ja_usava_nao_perde_nada_ao_atualizar(tmp_path):
+    """As telas chegaram com o sistema já no ar: o patrocinador de antes continua inteiro e em tela cheia, em todos os programas."""
+    url = f"sqlite:///{(tmp_path / 'antigo.db').as_posix()}"
+    command.upgrade(alembic_config(url), "0001")
+    old = {"id": 7, "name": "Mercado Exemplo", "slug": "mercado-exemplo", "phrase": "Preço baixo", "phone": "", "instagram": "",
+           "logo_path": "", "material_type": "arquivo", "scene_name": "", "scene_uuid": "", "file_path": "C:/a.png",
+           "file_kind": "imagem", "duration_s": 9.5, "active": 1, "notes": "", "created_at": "2026-12-01 10:00:00",
+           "updated_at": "2026-12-01 10:00:00", "show_count": 3, "last_failure": ""}
+    with closing(sqlite3.connect(tmp_path / "antigo.db")) as conn, conn:
+        conn.execute(f"INSERT INTO sponsors ({', '.join(old)}) VALUES ({', '.join('?' * len(old))})", tuple(old.values()))
+    upgrade_to_head(url)
+    with closing(sqlite3.connect(tmp_path / "antigo.db")) as conn:
+        conn.row_factory = sqlite3.Row
+        now = dict(conn.execute("SELECT * FROM sponsors").fetchone())
+    new = {"level": "apoio", "on_card": 1, "on_full": 1, "program_ids": "[]", "gap_min": None}
+    assert now.items() >= (old | new).items()
 
 
 def test_numero_de_patrocinador_excluido_nao_volta(env):

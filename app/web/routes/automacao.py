@@ -88,11 +88,7 @@ async def cameras_save(request: Request, principal: Principal = Depends(ALLOWED)
             raise ops.OpError("Marque pelo menos uma câmera.")
         if default and default not in form.getlist("cameras"):
             raise ops.OpError(f"A câmera padrão precisa ser uma das marcadas: marque '{camera(default).nome}' também.")
-        roles.cameras = chosen
-        roles.camera_padrao = ObsRef(uuid=camera(default).uuid, nome=camera(default).nome) if default else ObsRef()
-        settings_store.save(settings_store.KEY_ROLES, roles, changed=("cameras", "camera_padrao"))
-        settings_store.set_raw(settings_store.KEY_SOUND_CHECK, None)  # as câmeras são outras: o som precisa de nova medição
-        return f"Câmeras salvas: {', '.join(camera.nome for camera in roles.cameras)}."
+        return ops.save_cameras(chosen, ObsRef(uuid=camera(default).uuid, nome=camera(default).nome) if default else ObsRef())
 
     return await run_action(request, principal, "escolher_cameras", work, back="/automacao", form=form)
 

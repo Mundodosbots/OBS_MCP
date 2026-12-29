@@ -27,7 +27,7 @@
 
   <section class="card">
     <h2>Endereço público</h2>
-    <p>Para usar de fora da rádio e para ligar o Claude, este painel precisa de um endereço <b>https</b> feito por um túnel ou proxy que aponte para a porta {{ env.port }} deste PC.</p>
+    <p>Para usar de fora da rádio e para ligar o Claude ou o ChatGPT, este painel precisa de um endereço <b>https</b> feito por um túnel ou proxy que aponte para a porta {{ env.port }} deste PC.</p>
     <form method="post" action="/sistema/endereco">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {{ ui.campo('Endereço', 'public_url', sys.public_url, 'url', placeholder=env.public_url or 'https://obs.seudominio.com.br') }}
@@ -58,7 +58,7 @@
 
 <section class="card">
   <h2>Programas ligados pelo login</h2>
-  <p class="muted">O Claude e outros programas que se registraram para pedir acesso. Remover um deles corta o acesso de todos os usuários dele.</p>
+  <p class="muted">O Claude, o ChatGPT e outros programas que se registraram para pedir acesso. Remover um deles corta o acesso de todos os usuários dele.</p>
   <div class="table-wrap">
   <table class="cards">
     {% for c in clientes %}

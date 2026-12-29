@@ -35,7 +35,7 @@ def test_so_estes_enderecos_abrem_sem_login(app_client):
             if not response.headers.get("location", "").startswith("/login"):
                 opened.add(route.path)
     assert {path for path in opened if not path.startswith("/.well-known/")} == {
-        "/login", "/saude", "/robots.txt", "/favicon.ico", "/enviar/{code}", "/ver-arte/{code}",
+        "/login", "/saude", "/robots.txt", "/favicon.ico", "/enviar/{code}", "/ver-arte/{code}", "/musica/{code}",
         "/oauth/register", "/oauth/authorize", "/oauth/token", "/oauth/revoke", "/mcp", "/mcp/"}
     assert app_client.post("/mcp").status_code == 401
 

@@ -6,12 +6,13 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, Response
-from starlette.datastructures import UploadFile
+from starlette.datastructures import FormData, UploadFile
 
 from app import control, ops
 from app.audit import log as audit
 from app.auth.permissions import Principal
 from app.obs import resolver
+from app.programs import service as programs
 from app.services import get_services
 from app.settings_store import automation, roles
 from app.sponsors import service as sponsors
@@ -21,6 +22,7 @@ from app.web.deps import (
     UPLOAD_ROUTE,
     BadUpload,
     not_found,
+    number,
     read_upload,
     redirect,
     render,
@@ -43,18 +45,8 @@ async def news_page(request: Request, _p: Principal = Depends(NEWS)) -> Response
 
 @router.post("/noticias/coletar")
 async def news_collect(request: Request, principal: Principal = Depends(NEWS)) -> Response:
-    async def work(_d: dict[str, str]) -> str:
-        collector = get_services().collector
-        before = collector.status.last_success_at
-        new = await collector.collect_once()
-        status = collector.status
-        if status.last_success_at == before:
-            raise ops.OpError(f"A coleta falhou: {status.last_error}.")
-        source = " pela fonte reserva" if status.last_source.endswith("(reserva)") else ""
-        return f"Coleta feita{source}: {new} notícia(s) nova(s)." + (
-            f" Problema em {status.last_error}." if status.last_error else "")
-
-    return await run_action(request, principal, "coletar_noticias", work, back="/noticias")
+    return await run_action(request, principal, "coletar_noticias", lambda _d: ops.collect_news(get_services()),
+                            back="/noticias")
 
 
 @router.post("/noticias/inserir")
@@ -85,7 +77,7 @@ async def news_insert(news_id: int, request: Request, principal: Principal = Dep
 
 
 # ------------------------------------------------------------ patrocinadores
-def _fields(d: dict[str, str]) -> dict:
+def _fields(d: dict[str, str], program_ids: list[str]) -> dict:
     scene = get_services().obs.state.scene_by_name(d.get("cena", ""))
     return {
         "name": d.get("nome", ""), "phrase": d.get("frase", ""), "phone": d.get("telefone", ""),
@@ -93,7 +85,13 @@ def _fields(d: dict[str, str]) -> dict:
         "scene_name": d.get("cena", ""), "scene_uuid": scene.uuid if scene else "", "duration_s": d.get("duracao_s", ""),
         "valid_from": d.get("validade_inicio", ""), "valid_until": d.get("validade_fim", ""),
         "active": d.get("ativo") == "1", "notes": d.get("observacoes", ""),
+        "level": d.get("nivel", "apoio"), "on_card": d.get("no_card") == "1", "on_full": d.get("tela_cheia") == "1",
+        "program_ids": [int(found) for found in program_ids if number(found)], "gap_min": d.get("a_cada_min", "").strip(),
     }
+
+
+def _chosen_programs(form: FormData) -> list[str]:
+    return [value for value in form.getlist("programas") if isinstance(value, str)]
 
 
 async def _form_page(request: Request, sponsor: sponsors.Sponsor | None = None, **extra: object) -> Response:
@@ -104,6 +102,7 @@ async def _form_page(request: Request, sponsor: sponsors.Sponsor | None = None, 
     return render(request, "patrocinador_form.html", p=sponsor, tipos=sponsors.MATERIAL_TYPES, problema_cena=problem,
                   cenas=[s.name for s in state.scenes if resolver.role_of(state, current, s) is None],
                   info=ops.sponsor_dict(sponsor) if sponsor else None, padrao_s=automation().patrocinador_imagem_duracao_s,
+                  programas=programs.list_programs(), niveis=sponsors.LEVELS,
                   **extra)
 
 
@@ -126,12 +125,12 @@ async def sponsor_create(request: Request, principal: Principal = Depends(SPONSO
         return redirect("/patrocinadores/novo", erro=EXPIRED)
     data = {k: v for k, v in form.items() if isinstance(v, str)}
     try:
-        sponsor = sponsors.create_sponsor(_fields(data))
+        sponsor = sponsors.create_sponsor(_fields(data, _chosen_programs(form)))
     except sponsors.SponsorError as exc:  # volta com o que a pessoa já tinha preenchido
-        return await _form_page(request, dados=data, erro=str(exc))
+        return await _form_page(request, dados=data, marcados=_chosen_programs(form), erro=str(exc))
     audit.record(source="painel", action="cadastrar_patrocinador", result="ok", principal=principal,
                  args={"nome": sponsor.name})
-    wants_file = sponsor.material_type == "arquivo"
+    wants_file = sponsor.material_type == "arquivo" and sponsor.on_full
     return redirect(f"/patrocinadores/{sponsor.id}", ok="Patrocinador cadastrado." + (
         " Agora envie o vídeo ou a imagem: sem isso ele não entra no rodízio." if wants_file else ""))
 
@@ -144,9 +143,12 @@ async def sponsor_edit(sponsor_id: int, request: Request, _p: Principal = Depend
 
 @router.post("/patrocinadores/{sponsor_id}")
 async def sponsor_update(sponsor_id: int, request: Request, principal: Principal = Depends(SPONSORS)) -> Response:
-    return await run_action(request, principal, "editar_patrocinador",
-                            lambda d: f"Patrocinador '{sponsors.update_sponsor(sponsor_id, _fields(d)).name}' salvo.",
-                            back=f"/patrocinadores/{sponsor_id}")
+    form = await request.form()
+
+    def work(d: dict[str, str]) -> str:
+        return f"Patrocinador '{sponsors.update_sponsor(sponsor_id, _fields(d, _chosen_programs(form))).name}' salvo."
+
+    return await run_action(request, principal, "editar_patrocinador", work, back=f"/patrocinadores/{sponsor_id}", form=form)
 
 
 @router.post("/patrocinadores/{sponsor_id}/ativo")
@@ -178,14 +180,8 @@ async def sponsor_sound(sponsor_id: int, request: Request, principal: Principal 
 
 @router.post("/patrocinadores/{sponsor_id}/excluir")
 async def sponsor_delete(sponsor_id: int, request: Request, principal: Principal = Depends(SPONSORS)) -> Response:
-    def work(_d: dict[str, str]) -> str:
-        sponsor = sponsors.get_sponsor(sponsor_id)
-        if sponsor is None:
-            raise ops.OpError("Patrocinador não encontrado.")
-        sponsors.delete_sponsor(sponsor_id)
-        return f"Patrocinador '{sponsor.name}' excluído. O histórico de exibições continua guardado."
-
-    return await run_action(request, principal, "excluir_patrocinador", work, back="/patrocinadores")
+    return await run_action(request, principal, "excluir_patrocinador", lambda _d: ops.delete_sponsor(sponsor_id),
+                            back="/patrocinadores")
 
 
 @router.post("/patrocinadores/{sponsor_id}/inserir")

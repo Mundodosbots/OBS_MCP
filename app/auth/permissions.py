@@ -12,7 +12,9 @@ PERMISSIONS: dict[str, str] = {
     "audio": "Som das fontes",
     "transmissao": "Iniciar/parar transmissão",
     "gravacao": "Iniciar/parar gravação",
-    "cenas_fontes": "Cenas e fontes (mostrar, criar e remover)",
+    "cenas_fontes": "Cenas e fontes (mostrar, criar, mover e remover)",
+    "telas": "Telas em HTML e animações",
+    "programas": "Programas, listas das telas, dados da rádio, música e tempo",
     "modo_automatico": "Ligar/desligar modo automático e botão de pânico",
     "automacao_config": "Configurar automação, câmeras e cenas do sistema",
     "noticias": "Notícias",
@@ -20,6 +22,7 @@ PERMISSIONS: dict[str, str] = {
     "usuarios": "Gerenciar usuários",
     "tokens_proprios": "Criar e revogar os próprios tokens",
     "auditoria": "Ver auditoria e log de exibições",
+    "obs_avancado": "Comandos avançados do OBS e sites liberados nas telas",
     "sistema": "Sistema (somente superadmin)",
 }
 

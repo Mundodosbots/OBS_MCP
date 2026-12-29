@@ -118,6 +118,77 @@ class GcConfig(BaseModel):
     programa: str = Field(default="", max_length=80)
     apresentador: str = Field(default="", max_length=80)
     frase: str = Field(default="", max_length=120)
+    acompanhar_grade: bool = False  # o cartão mostra o programa que está valendo, em vez do que foi escrito aqui
+
+
+class RadioConfig(BaseModel):
+    """O que as telas dizem da rádio. Nada vem preenchido: quem informa é a própria rádio."""
+
+    nome: str = Field(default="", max_length=80)
+    frequencia: str = Field(default="", max_length=40)
+    slogan: str = Field(default="", max_length=120)
+    cidade: str = Field(default="", max_length=80)
+    estudio: str = Field(default="", max_length=60)
+    whatsapp: str = Field(default="", max_length=40)
+    whatsapp_frase: str = Field(default="", max_length=80)
+    site: str = Field(default="", max_length=120)
+    instagram: str = Field(default="", max_length=80)
+    facebook: str = Field(default="", max_length=80)
+    youtube: str = Field(default="", max_length=80)
+    tiktok: str = Field(default="", max_length=80)
+    logo: int | None = Field(default=None, ge=1)  # número da arte na biblioteca
+    avisos: list[str] = Field(default_factory=list, max_length=20)  # frases fixas do letreiro das telas
+
+
+_SITE = re.compile(r"(?:https://)?((?:[a-z0-9-]{1,63}\.)+[a-z]{2,24})(?:/.*)?")
+_NOT_OUTSIDE = (".localhost", ".local", ".lan", ".internal", ".home", ".test")
+
+
+def clean_site(text: str) -> str:
+    """`https://nome.do.site`, sem caminho: é assim que ele entra na regra de segurança das telas."""
+    match = _SITE.fullmatch(text.strip().lower())
+    if match is None or match[1].endswith(_NOT_OUTSIDE):
+        raise ValueError("escreva o endereço de um site da internet, como https://exemplo.com.br")
+    return f"https://{match[1]}"
+
+
+class ScreensConfig(BaseModel):
+    """Telas em HTML (app/screens)."""
+
+    sites: list[str] = Field(default_factory=list, max_length=20)  # sites de fora que as páginas podem usar
+    patrocinador_troca_s: int = Field(default=8, ge=3, le=120)  # tempo de cada patrocinador nos cards
+
+    @field_validator("sites")
+    @classmethod
+    def _only_sites(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(map(clean_site, value)))
+
+
+class ProgramsConfig(BaseModel):
+    troca_automatica: bool = False  # põe no ar a cena do programa quando ele começa
+    transicao: TransitionConfig = TransitionConfig(tipo="fade", duracao_ms=700)
+
+
+class SongConfig(BaseModel):
+    """De onde vem o nome da música que está tocando."""
+
+    origem: Literal["desligada", "manual", "arquivo", "endereco", "envio"] = "desligada"
+    arquivo: str = Field(default="", max_length=500)  # texto que o programa de músicas da rádio grava
+    endereco: str = Field(default="", max_length=500)  # página de estado do Icecast ou Shoutcast, ou o próprio áudio
+    rede_local: bool = False  # o endereço é de outro computador da rádio (só o superadmin pode)
+    ignorar: list[str] = Field(default_factory=list, max_length=40)  # palavras de vinheta e comercial: não mostra
+    codigo: str = Field(default="", max_length=64)  # hash do código do link por onde outro sistema avisa
+    validade_min: int = Field(default=10, ge=1, le=240)  # sem novidade por este tempo, a tela esconde a música
+
+
+class WeatherConfig(BaseModel):
+    """Tempo na cidade, pelo MET Norway. O serviço é gratuito, mas exige o contato de quem consulta."""
+
+    ligado: bool = False
+    cidade: str = Field(default="", max_length=60)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    contato: str = Field(default="", max_length=120)  # site ou e-mail da rádio
 
 
 class SoundMeasure(BaseModel):
@@ -166,12 +237,25 @@ KEY_ENGINE_STATE = "estado_motor"
 KEY_INSERTION = "insercoes_por_desfazer"
 KEY_SOUND_CHECK = "som_medido"
 KEY_GC_PLACED = "gc_ja_colocado"  # câmeras (uuid) em que o zelador já pôs o GC
+KEY_RADIO = "radio"
+KEY_SCREENS = "telas"
+KEY_PROGRAMS = "programas"
+KEY_SONG = "musica"
+KEY_WEATHER = "tempo"
+KEY_ON_AIR = "programa_no_ar"  # programa começado à mão e o último que o sistema pôs no ar
+KEY_MADE_SCENES = "cenas_feitas"  # cenas (uuid) criadas a pedido de um agente: nelas ele pode mexer sem perguntar
+KEY_OVERLAY = "animacao_por_cima"  # a animação que está por cima da cena no ar, para tirar se o serviço cair
 
 SECTIONS: dict[str, tuple[str, type[BaseModel]]] = {
     KEY_AUTOMATION: ("Automação", AutomationConfig),
     KEY_ROLES: ("Câmeras e cenas", RolesConfig),
     KEY_GC: ("GC", GcConfig),
     KEY_SYSTEM: ("Sistema", SystemConfig),
+    KEY_RADIO: ("Dados da rádio", RadioConfig),
+    KEY_SCREENS: ("Telas", ScreensConfig),
+    KEY_PROGRAMS: ("Programas", ProgramsConfig),
+    KEY_SONG: ("Música", SongConfig),
+    KEY_WEATHER: ("Tempo", WeatherConfig),
 }
 
 
@@ -279,3 +363,23 @@ def sound() -> SoundMeasure:
 
 def system() -> SystemConfig:
     return load(KEY_SYSTEM, SystemConfig)
+
+
+def radio() -> RadioConfig:
+    return load(KEY_RADIO, RadioConfig)
+
+
+def screens() -> ScreensConfig:
+    return load(KEY_SCREENS, ScreensConfig)
+
+
+def programs() -> ProgramsConfig:
+    return load(KEY_PROGRAMS, ProgramsConfig)
+
+
+def song() -> SongConfig:
+    return load(KEY_SONG, SongConfig)
+
+
+def weather() -> WeatherConfig:
+    return load(KEY_WEATHER, WeatherConfig)
