@@ -12,10 +12,11 @@ from PIL import Image
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from app import settings_store
+from app import control, settings_store
 from app.arts import service as arts
 from app.auth.permissions import SYSTEM_PRINCIPAL
 from app.obs.client import ObsError
+from app.programs import items
 from app.programs import service as programs
 from app.screens import live, service, studio, watch
 from app.screens.service import Change, ScreenError
@@ -143,6 +144,10 @@ async def test_o_que_falta_e_o_que_nao_existe(services):
     empty, wrong = live.gaps(used, live.data(services, screen))
     assert empty == ["listas.produtos", "musica", "noticias", "radio.nome"]
     assert wrong == ["logo", "nome", "radio.nomi", "titulo"]  # fora de uma lista, só com o caminho inteiro
+    items.save([(None, {"list_name": "animais", "title": "Rex"})])
+    programs.save(None, {"name": "Feira", "is_default": True})
+    used = '<p data-vivo="programa.titulo"></p><p data-vivo="programa.nome"></p><ul data-lista="Animais"></ul><ul data-lista="listas.Animais">'
+    assert live.gaps(used, live.data(services, screen)) == ([], ["Animais (use listas.animais)", "programa.titulo"])
 
 
 @pytest.mark.parametrize(("mode", "background", "ink", "light"), [
@@ -503,6 +508,24 @@ async def test_foto_espera_a_pagina_aparecer(services, monkeypatch):
     assert await waiting
 
 
+async def test_foto_do_que_acabou_de_mudar_no_ar(services, simulator, monkeypatch):
+    """No ar, a página busca os dados a cada 2 s: uma foto tirada antes disso mostraria a frase antiga."""
+    monkeypatch.setattr(watch, "PAINT_S", 0)
+    sim = simulator.sim
+    await studio.from_model(services, "Vitrine", "Tela", HTML)
+    screen, watcher = service.by_name("Tela"), services.screens
+    simulator.run(lambda: sim.cut(sim.scene("Vitrine").uuid))
+    await eventually(lambda: services.obs.state.program.name == "Vitrine" and sim.running is None)
+    watcher.heard(screen, version="1", visible=True)  # agora há pouco, ainda com a frase antiga
+    await asyncio.sleep(0.05)  # o relógio do Windows anda de 16 em 16 ms
+    waiting = asyncio.create_task(control.capture_image(services, settled=True))
+    await asyncio.sleep(0.3)
+    assert not waiting.done()
+    watcher.heard(screen, version="1", visible=True)
+    assert (await waiting)[1].startswith("Cena no ar: Vitrine")
+    assert (await control.capture_image(services))[0]  # a do painel, que se repete o dia todo, não espera
+
+
 async def test_foto_de_cena_fora_do_ar_usa_o_preview_e_devolve(services, simulator, pages):
     sim = simulator.sim
     await studio.from_model(services, "Vitrine", "Tela", HTML)
@@ -532,6 +555,17 @@ async def test_animacao_entra_e_sai_sozinha(services, simulator):
     assert not await overlay.stop()
 
 
+async def test_tela_guardada_comeca_de_novo_quando_passa_por_cima(services, simulator):
+    """A que foi criada antes, para conferir, já andou até o fim sozinha: sem recomeçar, nada apareceria."""
+    await studio.create_scene(services, "Rascunho")
+    await studio.create_screen(services, "Rascunho", "Parabéns", studio.Place(), checked=service.check("<p>Parabéns</p>"))
+    source = simulator.sim.input("Parabéns")
+    seen = source.refreshed
+    await services.overlay.show(300, screen=service.by_name("Parabéns"))
+    assert source.refreshed == seen + 1 and "Parabéns" in simulator.sim.shown_names()
+    assert await services.overlay.stop() and "Parabéns" not in simulator.sim.shown_names()
+
+
 async def test_animacao_esquecida_sai_quando_o_servico_volta(services, simulator):
     sim, overlay = simulator.sim, services.overlay
     await overlay.show(300, html="<p>Oi</p>")
@@ -541,7 +575,46 @@ async def test_animacao_esquecida_sai_quando_o_servico_volta(services, simulator
     assert "Animação por cima" not in sim.shown_names()
 
 
+async def test_animacao_que_ja_saiu_nao_volta_com_o_obs(services, simulator):
+    """O OBS 32.2 nem sempre grava que a fonte saiu: derrubado logo depois, ele abre de novo com ela na cena."""
+    sim, overlay, scene = simulator.sim, services.overlay, simulator.sim.scene("CAM FRENTE")
+    await overlay.show(300, html="<p>Oi</p>")
+    source, item = sim.input("Animação por cima"), scene.items[-1]
+    assert await overlay.stop() and item not in scene.items and not await overlay.stop()
+
+    def reopen() -> None:  # com o que estava no disco
+        sim.inputs[source.uuid] = source
+        scene.items.append(item)
+
+    for _ in range(2):  # derrubado outra vez, volta outra vez
+        simulator.run(reopen)
+        await services.obs.refresh()
+        await overlay.clean_up()
+        assert item not in scene.items and "Animação por cima" not in sim.shown_names()
+
+    await studio.create_scene(services, "Rascunho")
+    await studio.create_screen(services, "Rascunho", "Parabéns", studio.Place(), checked=service.check("<p>Parabéns</p>"))
+    await overlay.show(300, screen=service.by_name("Parabéns"))
+    assert await overlay.stop()
+    await studio.add_existing(services, "CAM FRENTE", "Parabéns", studio.Place())  # agora de propósito, para ficar
+    await overlay.clean_up()
+    assert "Parabéns" in sim.shown_names()
+
+
 async def test_panico_tira_a_animacao(services, simulator):
     await services.overlay.show(300, html="<p>Oi</p>")
     await services.engine.panic(SYSTEM_PRINCIPAL)
     assert "Animação por cima" not in simulator.sim.shown_names()
+
+
+async def test_panico_poe_a_camera_mesmo_que_a_animacao_nao_saia(services, simulator, monkeypatch):
+    sim = simulator.sim
+    simulator.run(lambda: sim.cut(sim.scene("CAM LADO").uuid))
+    await eventually(lambda: services.obs.state.program.name == "CAM LADO" and sim.running is None)
+
+    async def fails() -> None:
+        raise ObsError("a cena sumiu")
+
+    monkeypatch.setattr(services.engine, "on_panic", fails)
+    text = await services.engine.panic(SYSTEM_PRINCIPAL)
+    assert "no ar: CAM FRENTE; ERRO: a cena sumiu" in text and services.obs.state.program.name == "CAM FRENTE"

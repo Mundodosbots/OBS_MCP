@@ -244,7 +244,7 @@ KEY_SONG = "musica"
 KEY_WEATHER = "tempo"
 KEY_ON_AIR = "programa_no_ar"  # programa começado à mão e o último que o sistema pôs no ar
 KEY_MADE_SCENES = "cenas_feitas"  # cenas (uuid) criadas a pedido de um agente: nelas ele pode mexer sem perguntar
-KEY_OVERLAY = "animacao_por_cima"  # a animação que está por cima da cena no ar, para tirar se o serviço cair
+KEY_OVERLAY = "animacao_por_cima"  # a última animação posta por cima da cena no ar: sai se o serviço ou o OBS cair
 
 SECTIONS: dict[str, tuple[str, type[BaseModel]]] = {
     KEY_AUTOMATION: ("Automação", AutomationConfig),

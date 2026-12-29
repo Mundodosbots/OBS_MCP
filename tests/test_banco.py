@@ -80,6 +80,20 @@ def test_quem_ja_usava_nao_perde_nada_ao_atualizar(tmp_path):
     assert now.items() >= (old | new).items()
 
 
+def test_item_cadastrado_antes_dos_campos_livres_continua_na_tela(tmp_path):
+    url = f"sqlite:///{(tmp_path / 'antigo.db').as_posix()}"
+    command.upgrade(alembic_config(url), "0002")
+    old = {"id": 3, "list_name": "produtos", "title": "Mel", "subtitle": "", "text": "", "price": "R$ 20", "group_name": "", "contact": "",
+           "highlight": 0, "position": 0, "active": 1, "created_by": "ana", "created_at": "2026-12-01 10:00:00",
+           "updated_at": "2026-12-01 10:00:00"}
+    with closing(sqlite3.connect(tmp_path / "antigo.db")) as conn, conn:
+        conn.execute(f"INSERT INTO items ({', '.join(old)}) VALUES ({', '.join('?' * len(old))})", tuple(old.values()))
+    upgrade_to_head(url)
+    with closing(sqlite3.connect(tmp_path / "antigo.db")) as conn:
+        conn.row_factory = sqlite3.Row
+        assert dict(conn.execute("SELECT * FROM items").fetchone()).items() >= (old | {"extra": "{}"}).items()
+
+
 def test_numero_de_patrocinador_excluido_nao_volta(env):
     """O comprovante de exibições é guardado por número: um patrocinador novo não pode herdar as do antigo."""
     old = sponsors.create_sponsor({"name": "Mercado Exemplo"})

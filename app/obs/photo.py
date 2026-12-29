@@ -52,7 +52,8 @@ async def of_scene(services: Services, scene: Scene, *, width: int = 1280) -> tu
         ours = [screen for screen in screens.list_screens() if any(page.uuid == screen.source_uuid for page in pages)]
         asleep = any(source.kind in devices.SHOWN_ONLY for source in sources)
         if scene.uuid in await scenes_inside(obs, state.program):
-            await watch.painted(ours, since=since - 5)
+            if ours:  # a página no ar busca os dados a cada 2 s: antes disso, a foto mostraria o que acabou de mudar como era
+                await watch.painted(ours, since=since)
             return await _with_cameras(services, scene, width)
         if not state.studio_mode or not (pages or asleep):
             taken, notice = await _with_cameras(services, scene, width, showing=False)

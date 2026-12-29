@@ -127,13 +127,14 @@ async def list_sources(services: Services) -> list[dict[str, Any]]:
     return list(listed.values())
 
 
-async def capture_image(services: Services, target: str | None = None, *, width: int = 1280) -> tuple[bytes, str]:
-    """Imagem (JPEG) da cena no ar, ou da cena ou fonte pedida, e a legenda dela."""
+async def capture_image(services: Services, target: str | None = None, *, width: int = 1280,
+                        settled: bool = False) -> tuple[bytes, str]:
+    """Imagem (JPEG) da cena no ar, ou da cena ou fonte pedida, e a legenda dela. `settled`: já com o que acabou de mudar."""
     state = await services.obs.fresh()
     shown = resolver.find([*state.scenes, *state.sources], target, "cena ou fonte") if target else state.program
     if shown is None:
         raise ObsError("O OBS está sem cena no ar.")
-    if isinstance(shown, Scene) and shown != state.program:
+    if isinstance(shown, Scene) and (settled or shown != state.program):
         data, notice = await photo.of_scene(services, shown, width=width)
     else:
         still = photo.shot if isinstance(shown, Scene) else photo.of_source

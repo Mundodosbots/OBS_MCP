@@ -131,7 +131,11 @@ def _item(placed: Placed, arts: dict[int, Art]) -> dict[str, Any]:
         art = arts.get(image_id or 0)
         return art_url(art.id) if art and art.kind == kind else ""
 
-    return {
+    def field(value: Any) -> Any:
+        found = lists.ART.fullmatch(value) if isinstance(value, str) else None
+        return value if found is None else art_url(int(found[1]) if int(found[1]) in arts else None)
+
+    return {name: field(value) for name, value in (item.extra or {}).items()} | {
         "titulo": item.title, "subtitulo": item.subtitle, "texto": item.text, "preco": item.price,
         "grupo": item.group, "grupo_subtitulo": owner.subtitle if owner else "",
         "grupo_imagem": stored(owner.image_id) if owner else "",
@@ -169,10 +173,12 @@ def gaps(html: str, known: dict[str, Any]) -> tuple[list[str], list[str]]:
         name = rest.split(".")[0]
         if not root or root == "textos":  # do item de uma lista, ou uma frase da própria tela
             continue
-        if root not in known or root == "radio" and name not in known["radio"]:
-            wrong.add(path)
+        fixed = root not in ("listas", "proximos") and isinstance(known.get(root), dict)  # estes têm sempre os mesmos campos
+        if root not in known or fixed and name and name not in known[root]:
+            near = next((f" (use {place}.{lists.key(root)})" for place in ("listas", "proximos") if lists.key(root) in known[place]), "")
+            wrong.add(path + near)
         elif root in ("radio", "listas", "proximos"):
-            if not known[root].get(name) and name != "whatsapp_qr":
+            if not (known[root].get(name) or known[root].get(lists.key(name))) and name != "whatsapp_qr":
                 empty.add(f"{root}.{name}")
         elif not known[root]:
             empty.add(root)

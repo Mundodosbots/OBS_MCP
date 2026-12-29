@@ -10,6 +10,7 @@ import asyncio
 import base64
 import io
 import json
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -20,19 +21,21 @@ from app.arts.render import preview_jpeg
 from app.db.models import Screen
 from app.mcp.registry import ToolCtx, ToolReply, tool
 from app.mcp.tools.obs import ASK_FIRST, CENA, CONFIRM_FIELD, FONTE, Vazio, ask
-from app.obs import devices, filters, resolver
+from app.obs import devices, filters, photo, resolver
 from app.obs.client import ObsError
 from app.obs.items import scenes_inside
 from app.obs.state import Scene, Source
 from app.programs import service as programs
 from app.screens import live, service, studio
 from app.screens.guide import GUIDE
+from app.screens.overlay import NAME as LOOSE_ANIMATIONS
 from app.screens.service import Change, ScreenError
 from app.screens.studio import Place, Result
 from app.settings_store import clean_site
 from app.timeutil import fmt_local
 
 MAX_SHOWN = 60_000  # letras de HTML numa resposta: mais que isso não cabe na conversa
+MIDDLE_S = 2.5  # espera máxima até a foto do meio de uma animação
 MAY_ASK = (" Fora do ar, numa cena feita por aqui, faz direto. No ar, ou no que já existia, devolve uma pergunta: faça-a ao "
            "usuário e, com o SIM dele, chame de novo com confirmado=true.")
 TELA = Field(description="Nome ou número da tela (veja listar_telas).")
@@ -42,7 +45,7 @@ async def _reply(ctx: ToolCtx, result: Result) -> ToolReply:
     """A resposta com a foto da cena mexida, para o agente ver o que fez, e o que falta preencher na tela."""
     taken, notice = await studio.picture(ctx.services, result.scene)
     screen = service.get(result.data["tela"]["id"]) if result.data.get("tela") else None
-    text = "\n".join(filter(None, [result.text, _gaps_text(ctx, screen), notice]))
+    text = "\n".join(filter(None, [result.text, _gaps_text(ctx, screen), _problems_text(ctx, screen, result.text), notice]))
     return ToolReply(text, {**result.data, "mensagem": result.text}, [await _image(taken)] if taken else [])
 
 
@@ -54,6 +57,13 @@ def _gaps_text(ctx: ToolCtx, screen: Screen | None) -> str:
         f"ATENÇÃO: estes campos não existem: {', '.join(wrong)}. Os nomes certos estão em guia_das_telas." if wrong else "",
         f"Ainda sem dados nesta tela: {', '.join(empty)}. Quem preenche: configurar_radio (radio), salvar_programa (programa e "
         "grade), salvar_itens (listas e proximos), cadastrar_patrocinador, informar_musica e configurar_tempo." if empty else ""]))
+
+
+def _problems_text(ctx: ToolCtx, screen: Screen | None, said: str = "") -> str:
+    """O que a página avisou ao abrir para a foto: sem isto, quem a escreveu não saberia que o JavaScript dela parou."""
+    known = set(re.findall(r"https?://([^/\s,]+)", said))  # destes endereços a resposta já falou
+    found = [text for text in ctx.services.screens.problems(screen) if not any(site in text for site in known)] if screen else []
+    return f"ATENÇÃO, defeitos nesta página: {'; '.join(found)}." if found else ""
 
 
 async def _image(jpeg: bytes) -> tuple[str, str]:
@@ -642,14 +652,22 @@ async def _ask_overlay(ctx: ToolCtx, args: MostrarAnimacao) -> tuple[str, str] |
 @tool("mostrar_animacao", title="Mostrar animação no ar", permission="telas", model=MostrarAnimacao, ask_when=_ask_overlay,
       kept=("html",),
       description="Mostra uma animação em HTML por cima do que está no ar, sem trocar de cena, e a tira sozinha no fim: selo, "
-                  "aviso, promoção, comemoração. Recusa durante uma notícia ou um patrocinador." + ASK_FIRST)
+                  "aviso, promoção, comemoração. Volta com a foto do meio dela. Recusa durante uma notícia ou um "
+                  "patrocinador." + ASK_FIRST)
 async def mostrar_animacao(ctx: ToolCtx, args: MostrarAnimacao) -> ToolReply | str:
     overlay = ctx.services.overlay
     if args.parar:
         return "Animação tirada do ar." if await overlay.stop() else "Não havia nenhuma animação no ar."
     screen = service.find(args.tela) if args.tela else None
     text = await overlay.show(args.segundos, html=args.html, screen=screen, by=ctx.principal.username)
-    return ToolReply(text, {"situacao": "no_ar", "segundos": args.segundos, "mensagem": text})
+    await asyncio.sleep(min(args.segundos * 0.4, MIDDLE_S))
+    try:
+        taken = await photo.shot(ctx.services, (await ctx.services.obs.fresh()).program, width=1280)
+    except ObsError:  # ela já está no ar: a foto não pode estragar a resposta
+        taken = None
+    problems = _problems_text(ctx, screen or service.by_name(LOOSE_ANIMATIONS))
+    return ToolReply("\n".join(filter(None, [text, problems])), {"situacao": "no_ar", "segundos": args.segundos, "mensagem": text},
+                     [await _image(taken)] if taken else [])
 
 
 # ------------------------------------------------------------------ segurança

@@ -332,6 +332,7 @@ class Item(Base):
     price: Mapped[str] = mapped_column(String(40), default="")
     group: Mapped[str] = mapped_column("group_name", String(200), default="")  # de quem é: a entidade do produto
     contact: Mapped[str] = mapped_column(String(200), default="")  # WhatsApp ou link de quem vende
+    extra: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")  # o que só esta lista tem: idade...
     image_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)

@@ -114,7 +114,7 @@ def art_uses(art_id: int) -> list[str]:
     """Onde uma arte aparece: apagar uma dessas deixaria um buraco na tela."""
     uses = [f"a tela '{name}'" for name in screens.using_art(art_id)]
     uses += [f"o programa '{program.name}'" for program in programs.list_programs() if program.image_id == art_id]
-    uses += [f"o item '{item.title}'" for item in items.list_items() if item.image_id == art_id]
+    uses += [f"o item '{item.title}'" for item in items.list_items() if art_id in items.arts_in(item)]
     return uses + (["o logo da rádio"] if settings_store.radio().logo == art_id else [])
 
 
@@ -367,7 +367,7 @@ def items_list(shown: list[Item]) -> list[dict[str, Any]]:
     return [{
         "id": item.id, "programa": names.get(item.program_id, "todos"), "lista": item.list_name, "titulo": item.title,
         "subtitulo": item.subtitle or None, "texto": item.text or None, "preco": item.price or None,
-        "grupo": item.group or None, "contato": item.contact or None, "imagem": item.image_id,
+        "grupo": item.group or None, "contato": item.contact or None, "imagem": item.image_id, "campos": item.extra or None,
         "inicio": item.starts_on.isoformat() if item.starts_on else None,
         "fim": item.ends_on.isoformat() if item.ends_on else None, "destaque": item.highlight, "ordem": item.position,
         "situacao": situation.get(item.id, "já passou") if item.active else "desativado",

@@ -131,9 +131,12 @@ def test_anexos_da_conversa_do_chatgpt(agent, monkeypatch):
     assert "'Loja'" in named
     refused = call(agent, agent.token, "receber_arquivos", {"arquivos": files[1:]})
     assert refused["isError"] and "pedir_imagem" in text_of(refused)
+    for only_name in ("/mnt/data/fundo.png", {"download_url": "sandbox:/mnt/data/fundo.png", "file_id": "x"}):
+        refused = call(agent, agent.token, "receber_arquivos", {"arquivos": [only_name]})  # uma imagem gerada que não veio
+        assert refused["isError"] and "só o nome" in text_of(refused) and "colar na conversa" in text_of(refused)
     with db_session() as session:  # a assinatura do endereço é o que abre o anexo: não fica na auditoria
         rows = session.scalars(select(AuditLog).where(AuditLog.action == "receber_arquivos")).all()
-        assert len(rows) == 3 and not any("AbreOArquivo" in json.dumps(row.args) for row in rows)
+        assert len(rows) == 5 and not any("AbreOArquivo" in json.dumps(row.args) for row in rows)
 
 
 async def test_imagem_do_obs_so_da_internet_ou_deste_pc(env, tmp_path, monkeypatch):

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app import ops
 from app.arts import render
@@ -38,9 +38,9 @@ class PedirImagem(BaseModel):
 
 @tool("pedir_imagem", title="Pedir imagem ao usuário", permission=arts.PERMISSION, model=PedirImagem,
       description="Cria um link de envio (sem login, 60 min, até 10 arquivos) para o usuário mandar foto, logo ou "
-                  "vídeo pelo celular ou computador. USE ISTO sempre que precisar de um arquivo do usuário: os anexos "
-                  "da conversa NÃO chegam a este servidor (só no ChatGPT, por receber_arquivos), e não adianta mandar a imagem "
-                  "em base64. Se você tiver terminal com internet, também dá para enviar direto: curl -F arquivo=@foto.jpg <link>.")
+                  "vídeo pelo celular ou computador. No ChatGPT, tente antes receber_arquivos. Nos outros, USE ISTO sempre que "
+                  "precisar de um arquivo do usuário: os anexos da conversa NÃO chegam a este servidor, e não adianta mandar a "
+                  "imagem em base64. Se você tiver terminal com internet, também dá para enviar direto: curl -F arquivo=@foto.jpg <link>.")
 async def pedir_imagem(ctx: ToolCtx, args: PedirImagem) -> str:
     link = arts.create_upload_link(ctx.principal, args.motivo)
     return (f"Link de envio: {link}\n"
@@ -66,28 +66,40 @@ class Anexo(BaseModel):
     mime_type: str = ""
     file_name: str = ""
 
+    @model_validator(mode="before")
+    @classmethod
+    def _only_the_name(cls, value: Any) -> Any:
+        """O ChatGPT troca o arquivo pelo endereço dele. Quando não troca, chega só o nome: a resposta diz o que fazer."""
+        return {"download_url": value, "file_id": "", "file_name": value} if isinstance(value, str) else value
+
 
 class ReceberArquivos(BaseModel):
-    arquivos: list[Anexo] = Field(min_length=1, max_length=arts.LINK_MAX_FILES, description="Arquivos anexados na conversa.")
+    arquivos: list[Anexo] = Field(min_length=1, max_length=arts.LINK_MAX_FILES,
+                                  description="Arquivos da conversa: anexados pelo usuário ou gerados por você.")
     nome: str = Field(default="", max_length=200, description="Nome para achar depois. Vazio = o do arquivo.")
 
 
 @tool("receber_arquivos", title="Receber arquivos da conversa", permission=arts.PERMISSION, model=ReceberArquivos,
       file_params=("arquivos",),
-      description="SÓ NO CHATGPT: guarda na biblioteca imagens e vídeos que o usuário anexou na conversa. Imagem que você mesmo "
-                  "gerou não vem por aqui: o usuário baixa e anexa, ou envia pelo link de pedir_imagem. Em outros aplicativos use "
-                  "pedir_imagem ou importar_arte_url.")
+      description="SÓ NO CHATGPT: guarda na biblioteca imagens e vídeos da conversa, os que o usuário anexou e os que você gerou. "
+                  "Tente sempre por aqui primeiro, sem pedir link. Se uma imagem gerada por você não vier, peça ao usuário para "
+                  "copiá-la, colar na conversa e mandar, e chame de novo. Em outros aplicativos use pedir_imagem ou "
+                  "importar_arte_url.")
 async def receber_arquivos(ctx: ToolCtx, args: ReceberArquivos) -> ToolReply:
     done, errors = [], []
     for number, file in enumerate(args.arquivos, 1):
         own = Path(file.file_name.replace("\\", "/")).stem or f"Arquivo {number}"
         name = own if not args.nome else args.nome if len(args.arquivos) == 1 else f"{args.nome} {number}"
+        if not file.download_url.startswith(("https://", "http://")):
+            errors.append(f"{name}: chegou só o nome, sem o arquivo.")
+            continue
         try:
             done.append(await arts.add_from_url(file.download_url, name, principal=ctx.principal))
         except arts.ArtError as exc:
             errors.append(f"{name}: {exc}")
     if not done:
-        raise arts.ArtError(" ".join(errors) + " Peça para o usuário enviar pelo link de pedir_imagem.")
+        raise arts.ArtError(" ".join(errors) + " Peça ao usuário para copiar a imagem, colar na conversa e mandar, e chame de novo. "
+                            "Se não der, use o link de pedir_imagem.")
     text = "Guardado na biblioteca: " + "; ".join(f"arte {art.id}, '{art.name}' ({art.kind})" for art in done) + "."
     previews = [taken for art in done[:4] if (taken := await arts.preview(art))]
     return ToolReply(text + (f" Não deu: {' '.join(errors)}" if errors else ""), {"artes": [arts.art_dict(art) for art in done]},

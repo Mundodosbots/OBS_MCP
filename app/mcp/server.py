@@ -12,7 +12,7 @@ from typing import Any
 import mcp_types as types
 from mcp.server.lowlevel.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -54,11 +54,13 @@ INSTRUCTIONS = (
     "\n\nCÂMERAS E SONS: listar_aparelhos mostra o que o PC do OBS enxerga, e por_aparelho_na_cena põe numa cena uma webcam, um "
     "NDI, uma câmera IP, um microfone, o som do PC ou uma janela. escolher_cameras diz quais cenas são as câmeras da rádio. "
     "\n\nPROGRAMAS: cada programa tem horário, cena própria e os patrocinadores dele. iniciar_programa e encerrar_programa "
-    "trocam agora; a troca sozinha no horário se liga em configurar_programas. "
+    "trocam agora; a troca sozinha no horário se liga em configurar_programas. Programa ou quadro novo se faz inteiro por aqui, "
+    "sem mudar o sistema: guia_das_telas tem o passo a passo. "
     "\n\nMODO AUTOMÁTICO: roda sozinho no servidor, pondo notícias e patrocinadores no ar; você só liga, desliga, consulta e "
     "configura. "
-    "\n\nARTES: para receber foto, logo ou vídeo do usuário, use pedir_imagem e passe o link (no ChatGPT, um anexo da conversa "
-    "entra por receber_arquivos). Use ver_arte para olhar, criar_arte (SVG) ou ajustar_imagem para montar, mostre o "
+    "\n\nARTES: no ChatGPT, mande para a biblioteca, com receber_arquivos, o que o usuário anexou e as imagens que você gerou. "
+    "Se não der, ou em outro aplicativo, use pedir_imagem e passe o link. Use ver_arte para olhar, criar_arte (SVG) ou "
+    "ajustar_imagem para montar, mostre o "
     "resultado e só com a aprovação do usuário chame usar_arte_no_patrocinador. "
     "\n\nNunca invente preço, telefone, patrocinador, horário ou notícia: use só o que o usuário informou ou o que já está "
     "cadastrado."
@@ -131,6 +133,27 @@ def _summary(output: Any, result: types.CallToolResult) -> str:
     return " ".join(text.split())
 
 
+def _ignored(args: BaseModel, raw: Any, where: str = "") -> list[str]:
+    """Campos que vieram e a ferramenta não tem. O pydantic os joga fora calado, e o agente acharia que valeram."""
+    found = []
+    for name, value in raw.items() if isinstance(raw, dict) else ():
+        if name not in type(args).model_fields:
+            found += [] if name in (args.model_extra or {}) else [where + name]
+            continue
+        inside, given = getattr(args, name), value if isinstance(value, list) else [value]
+        for one, part in zip(inside if isinstance(inside, list) else [inside], given, strict=False):
+            if isinstance(one, BaseModel):
+                found += _ignored(one, part, f"{where}{name}.")
+    return list(dict.fromkeys(found))
+
+
+def _noted(result: types.CallToolResult, ignored: list[str]) -> types.CallToolResult:
+    if ignored:
+        result.content.append(types.TextContent(text=f"ATENÇÃO: esta ferramenta não tem estes campos, e eles não valeram: "
+                                                     f"{', '.join(ignored)}."))
+    return result
+
+
 def _without(big: list[str]) -> str:
     return f", mas sem {' nem '.join(big)} (já está guardado aqui)" if big else ""
 
@@ -159,7 +182,7 @@ async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> typ
         _audit("erro", "argumentos inválidos")
         return _text(f"Argumentos inválidos. {explain(exc)}.", is_error=True)
 
-    services = get_services()
+    ignored, services = _ignored(args, raw_args), get_services()
     tctx, store = ToolCtx(services=services, principal=principal), services.confirmations
     try:
         confirmed = getattr(args, "confirmado", False)
@@ -172,13 +195,13 @@ async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> typ
                 _audit("pendente", detail)
                 big = [field for field in tool.kept if validated.get(field)]
                 again = f"com os mesmos argumentos e confirmado=true{_without(big)}"
-                return _text(
+                return _noted(_text(
                     f"AÇÃO PENDENTE (ainda NÃO executada): {detail}.\n"
                     f"Pergunte ao usuário exatamente: \"{question}\"\n"
                     f"Só chame esta ferramenta de novo, {again}, depois de um "
                     "SIM explícito do usuário. A confirmação vale por 120 segundos.",
                     data={"status": "pendente", "acao": detail, "pergunta": question, "validade_s": 120},
-                )
+                ), ignored)
         output = await asyncio.wait_for(tool.handler(tctx, args), timeout=TOOL_TIMEOUT_S)
     except FRIENDLY_ERRORS as exc:
         _audit("erro", str(exc))
@@ -192,7 +215,7 @@ async def handle_call_tool(ctx: Any, params: types.CallToolRequestParams) -> typ
         return _text(f"Erro inesperado: {exc}", is_error=True)
     result = _render(output)
     _audit("ok", _summary(output, result)[:500])
-    return result
+    return _noted(result, ignored)
 
 
 def build_server() -> Server:

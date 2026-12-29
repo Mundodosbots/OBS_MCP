@@ -133,6 +133,42 @@ def test_todas_as_de_telas_e_programas_funcionam(agent, pages):  # noqa: F811
         assert {row.action for row in session.query(AuditLog).filter_by(source="mcp")} >= ours
 
 
+# ------------------------------------------------- quem usa não vê o código
+def test_programa_novo_com_os_dados_que_ele_precisar(agent, ask, pages):  # noqa: F811
+    """Dentro de `campos` ou solto no item, que é como um agente escreve quando não lê o esquema: vale dos dois jeitos."""
+    agent.use("salvar_programa", nome="Bichos")
+    made = json.loads(agent.use("salvar_itens", lista="animais", programa="Bichos", itens=[
+        {"titulo": "Rex", "campos": {"idade": "2 anos"}, "porte": "médio"}, {"titulo": "Mia", "raça": "SRD"}]))["itens"]
+    assert [item["campos"] for item in made] == [{"porte": "médio", "idade": "2 anos"}, {"raca": "SRD"}]
+    assert "Arte 99 não existe" in agent.fails("salvar_itens", lista="animais", itens=[{"titulo": "Bob", "campos": {"foto2": "arte:99"}}])
+
+
+def test_avisa_do_campo_que_a_ferramenta_nao_tem(agent, ask):  # noqa: F811
+    """O pydantic joga fora calado, e o agente diria ao usuário que fez."""
+    hours = {"dias": ["todos"], "inicio": "10:00", "fim": "11:00", "fuso": "local"}
+    result = ask("salvar_programa", nome="Bichos", cor="verde", horarios=[hours])
+    assert "não valeram: cor, horarios.fuso." in text_of(result) and json.loads(result["content"][0]["text"])["programa"]["nome"] == "Bichos"
+    pending = text_of(ask("iniciar_programa", programa="Bichos", hora="10:00"))
+    assert PENDING in pending and "não valeram: hora." in pending
+    assert "não valeram" not in text_of(ask("estado_geral"))
+
+
+def test_o_defeito_da_pagina_volta_na_resposta(agent, ask, pages, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.mcp.tools.telas.MIDDLE_S", 0)
+    ask("obs_live_criar_cena", nome="Rascunho")
+    ask("obs_live_criar_fonte_navegador", cena="Rascunho", nome="Tela", html=SCREEN)
+    screen, watcher = screens.find("Tela"), agent.services.screens
+    for text in ("x is not defined (linha 3)", "bloqueado pela segurança (img-src): https://fotos.exemplo.com/a.png"):
+        watcher.complained(screen, text, version="2")
+    result = ask("editar_tela", tela="Tela", trocas=[{"de": "</body>", "para": '<img src="https://fotos.exemplo.com/a.png"></body>'}])
+    assert "defeitos nesta página: x is not defined (linha 3)." in text_of(result)  # do endereço, a resposta já falou
+    shown = call(agent, agent.token, "mostrar_animacao", {"html": "<p>Oi</p>", "segundos": 60, "confirmado": False})
+    assert PENDING in text_of(shown)
+    shown = call(agent, agent.token, "mostrar_animacao", {"segundos": 60, "confirmado": True})
+    assert [part["type"] for part in shown["content"]] == ["text", "image"]
+    agent.use("mostrar_animacao", parar=True)
+
+
 # ---------------------------------------------------------- perguntar antes
 def test_rascunho_fora_do_ar_nao_pergunta(agent, ask, pages):  # noqa: F811
     for name, arguments in (("obs_live_criar_cena", {"nome": "Rascunho"}),

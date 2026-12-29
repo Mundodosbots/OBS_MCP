@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 import pytest
 
-from app import settings_store
+from app import ops, settings_store
 from app.auth.permissions import SYSTEM_PRINCIPAL
 from app.automation.engine import Mode
 from app.db.models import AuditLog, DisplayLog, Program
@@ -513,6 +513,26 @@ def test_gravar_itens_e_tudo_ou_nada(clock):
     again = items.save([(None, {"list_name": "avisos do dia", "title": "um", "text": "novo"})])[0]  # o agente repetiu o pedido
     assert again.id == first.id and [(i.title, i.text, i.list_name) for i in items.list_items()] == [("um", "novo", "avisos_do_dia")]
     assert items.remove([first.id]) == ["um"] and items.list_items() == []
+
+
+async def test_cada_lista_tem_os_proprios_campos(services, clock):
+    """Um programa novo traz dados que ninguém previu, e eles não podem depender de uma mudança no sistema."""
+    before = picture_art("Antes")
+    dog = items.save([(None, {"list_name": "Animais para adoção", "title": "Rex", "extra": {
+        "Idade": "2 anos", "porte": "médio", "castrado": False, "Foto 2": f"arte:{before}", "peso": 12.5}})])[0]
+    items.save([(dog.id, {"extra": {"idade": "3 anos", "porte": ""}})])  # só o informado muda, e vazio apaga
+    row = live.data(services, screens.create("T", html="<p>"))["listas"]["animais_para_adocao"][0]
+    assert (row["titulo"], row["idade"], row["castrado"], row["peso"]) == ("Rex", "3 anos", False, 12.5)
+    assert row["foto_2"] == f"/midia/{before}" and "porte" not in row
+    assert ops.items_list(items.list_items())[0]["campos"]["foto_2"] == f"arte:{before}"
+    with pytest.raises(ops.OpError, match="o item 'Rex'"):  # a foto de um campo também está em uso
+        ops.unused_art(before)
+    for bad, message in (({"titulo": "x"}, "campo do sistema"), ({"QR": "x"}, "campo do sistema"), ({"2x": "x"}, "por uma letra"),
+                         ({"cores": ["a"]}, "um texto, um número"), ({"historia": "x" * 2001}, "até 2000 letras"),
+                         ({f"c{n}": "x" for n in range(31)}, "até 30 campos")):
+        with pytest.raises(ProgramError, match=message):
+            items.save([(dog.id, {"title": "Outro", "extra": bad})])
+    assert items.get(dog.id).title == "Rex" and items.get(dog.id).extra["idade"] == "3 anos"
 
 
 @pytest.mark.parametrize(("contact", "link"), [

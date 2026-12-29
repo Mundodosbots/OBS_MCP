@@ -299,13 +299,14 @@ class AutomationEngine:
                 await self._settle(camera)
             if not state.connected:
                 raise ObsOffline(state.error)
-            if self.on_panic:
+            if camera is not None:
+                if (await self.obs.refresh()).program != camera:
+                    await self.airing.switcher.cut(camera, DRY_CUT, give_back_preview=True)
+                steps.append(f"no ar: {camera.name}")
+            if self.on_panic:  # depois da câmera: um erro aqui não pode segurá-la
                 await self.on_panic()
             if camera is None:
                 raise ObsError("nenhuma câmera padrão disponível no OBS")
-            if (await self.obs.refresh()).program != camera:
-                await self.airing.switcher.cut(camera, DRY_CUT, give_back_preview=True)
-            steps.append(f"no ar: {camera.name}")
         except Exception as exc:  # noqa: BLE001 - o que já foi feito precisa ser dito
             log.exception("Problema no botão de pânico")
             problem = str(exc)

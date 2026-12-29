@@ -1,6 +1,7 @@
 """Listas das telas: produtos, entidades, avisos ou o que o programa precisar, com foto, preço e datas.
 
-Um item com datas aparece sozinho no dia certo. Um item que pertence a outro (`group`: a entidade do produto) segue as
+Cada lista pode ter os próprios campos (`extra`): a idade de um animal, o placar de um time. Um item com datas aparece
+sozinho no dia certo. Um item que pertence a outro (`group`: a entidade do produto) segue as
 datas dele: cadastrada a agenda do mês, a tela troca de entidade e de produtos sem ninguém mexer.
 """
 
@@ -20,12 +21,45 @@ from app.obs.resolver import fold
 from app.programs.service import ProgramError
 
 
+ART = re.compile(r"arte:(\d{1,9})")  # um campo que aponta para a biblioteca: vira o endereço da imagem ou do vídeo
+MAX_FIELDS, MAX_VALUE = 30, 2000
+OWN_FIELDS = frozenset("""id lista programa situacao campos titulo subtitulo texto preco grupo grupo_subtitulo grupo_imagem contato zap
+    qr periodo inicio fim destaque ordem ativo imagem video""".split())
+
+
+def key(name: str) -> str:
+    """Um nome como ele aparece no HTML: `Outros Produtos` vira `outros_produtos`. A página faz a mesma conta (vivo.js)."""
+    return re.sub(r"[^a-z0-9]+", "_", fold(name)).strip("_")[:60]
+
+
 def list_key(name: str) -> str:
-    """Nome da lista como ele aparece no HTML: `Outros Produtos` vira `outros_produtos`."""
-    key = re.sub(r"[^a-z0-9]+", "_", fold(name)).strip("_")
-    if not key or key[0].isdigit():
+    found = key(name)
+    if not found or found[0].isdigit():
         raise ProgramError("Dê um nome à lista, começando por uma letra: produtos, entidades, avisos...")
-    return key[:60]
+    return found
+
+
+def extra_fields(given: dict[str, Any]) -> dict[str, Any]:
+    """Os campos que só esta lista tem, conferidos. Assim um programa novo não depende de campo novo no sistema."""
+    fields = {}
+    for name, value in given.items():
+        found = key(name)
+        if not found or found[0].isdigit():
+            raise ProgramError(f"'{name}' não serve de nome de campo: comece por uma letra. Nada foi salvo.")
+        if found in OWN_FIELDS:
+            raise ProgramError(f"'{found}' é um campo do sistema: escolha outro nome. Nada foi salvo.")
+        if value is not None and not isinstance(value, (str, int, float)):  # true e false também são números
+            raise ProgramError(f"O campo '{found}' precisa ser um texto, um número ou true/false. Nada foi salvo.")
+        if isinstance(value, str) and len(value) > MAX_VALUE:
+            raise ProgramError(f"O campo '{found}' pode ter até {MAX_VALUE} letras. Nada foi salvo.")
+        fields[found] = value
+    return fields
+
+
+def arts_in(item: Item) -> set[int]:
+    """As artes que o item usa, também nos campos dele."""
+    named = (ART.fullmatch(value) for value in (item.extra or {}).values() if isinstance(value, str))
+    return {int(found[1]) for found in named if found} | ({item.image_id} if item.image_id else set())
 
 
 def list_items(*, program_id: int | None = None, list_name: str = "", active_only: bool = False) -> list[Item]:
@@ -68,8 +102,14 @@ def save(changes: list[tuple[int | None, dict[str, Any]]], *, by: str = "") -> l
             item = (_twin(session, fields) or Item(created_by=by[:64])) if item_id is None else session.get(Item, item_id)
             if item is None:
                 raise ProgramError(f"O item {item_id} não existe. Veja os números em listar_itens. Nada foi salvo.")
-            for key, value in fields.items():
-                setattr(item, key, value)
+            if "extra" in fields:
+                merged = (item.extra or {}) | extra_fields(fields["extra"])
+                kept = {name: value for name, value in merged.items() if value is not None and value != ""}
+                if len(kept) > MAX_FIELDS:
+                    raise ProgramError(f"Um item pode ter até {MAX_FIELDS} campos próprios. Nada foi salvo.")
+                fields = fields | {"extra": kept}
+            for name, value in fields.items():
+                setattr(item, name, value)
             if not item.title or not item.list_name:
                 raise ProgramError(f"O {number}º item precisa da lista e do título. Nada foi salvo.")
             if item.starts_on and item.ends_on and item.ends_on < item.starts_on:
@@ -122,7 +162,7 @@ def place(items: list[Item], today: date) -> tuple[list[Placed], list[Placed]]:
 
 
 def arts_of(items: list[Item]) -> dict[int, Art]:
-    return arts_by_id({item.image_id for item in items if item.image_id})
+    return arts_by_id(set().union(*map(arts_in, items)))
 
 
 def arts_by_id(wanted: set[int]) -> dict[int, Art]:

@@ -15,6 +15,18 @@ O CAMINHO
 4. A cena nova fica fora do ar. Para usar: salvar_programa com cena, e iniciar_programa ou cortar_para, com o sim do usuário.
 Nunca invente preço, telefone, patrocinador, horário ou notícia: esses dados vêm do sistema. O que faltar, pergunte ou deixe sem.
 
+PROGRAMA OU QUADRO NOVO, DO COMEÇO AO FIM
+Nada disto precisa de mudança no sistema: a lista nasce com o nome que você der, e cada item leva os campos que a tela precisar.
+1. Fotos: receber_arquivos (só no ChatGPT) ou pedir_imagem. listar_artes diz o número de cada uma.
+2. obs_live_criar_cena e salvar_programa (nome, apresentador, horarios, cena).
+3. salvar_itens, com lista="animais", programa="Nome do programa" e itens=[{"titulo":"Rex","imagem":12,"campos":{"idade":"2 anos",
+   "porte":"médio"}}]. Uma lista para cada assunto: convidados, perguntas, placar...
+4. A tela, com obs_live_criar_fonte_navegador e programa="Nome do programa". Nela:
+   <div data-lista="listas.animais" data-mostra="1" data-troca="8"><template><div><img data-vivo-src=".imagem">
+   <h2 data-vivo=".titulo"></h2><p data-vivo=".idade"></p></div></template></div>
+5. A câmera na moldura, com obs_live_adicionar_fonte_existente. Mostre a foto ao usuário e pergunte se pode ir ao ar.
+Depois, no dia a dia, só mude os itens: a tela se atualiza sozinha.
+
 A PÁGINA
 - Um HTML completo, com CSS e JavaScript dentro, feito para 1920x1080. Use body{width:1920px;height:1080px} e posições em px.
 - O fundo é transparente se você não pintar. Para uma tela opaca, pinte um elemento, não o html.
@@ -41,7 +53,8 @@ data-vivo-qr="radio.whatsapp_qr"  use em data-vivo-src: os campos qr já são en
 data-vivo-barra="programa.progresso"  largura de 0 a 100%
 data-vivo-classe=".atual:agora"   põe a classe "agora" quando o valor existe
 data-se="musica" / data-se-nao="musica"  aparece só se houver / só se não houver
-data-relogio="HH:mm:ss"           relógio e data: YYYY MMMM(mês) MMM MM DD dddd(dia da semana) ddd HH mm ss
+data-relogio="HH:mm:ss"           relógio e data: YYYY YY MMMM(mês) MMM MM M DD D dddd(dia da semana) ddd HH H mm ss. Texto
+                                  comum pode ir entre colchetes: "dddd, D [de] MMMM"
 data-letreiro="letreiro"          texto correndo sem emenda; data-velocidade="110" (px por segundo), data-separador="•"
 data-lista="..."                  repete o <template> de dentro para cada item. Ali, ".titulo" (com ponto) é do item:
   <div data-lista="patrocinadores" data-mostra="4" data-troca="8">
@@ -63,7 +76,9 @@ patrocinadores, masters, apoios (listas): nome frase telefone instagram nivel lo
 noticias (lista): titulo hora          letreiro: avisos da rádio e notícias, prontos para data-letreiro
 musica: titulo artista desde           tempo: cidade temperatura descricao icone credito (mostre o crédito: é exigência da fonte)
 listas.NOME (o que vale hoje) e proximos.NOME (o que ainda vem): titulo subtitulo texto preco periodo destaque imagem video
-  contato zap(é WhatsApp) qr grupo grupo_subtitulo grupo_imagem. São as de salvar_itens: listas.produtos, proximos.entidades...
+  contato zap(é WhatsApp) qr grupo grupo_subtitulo grupo_imagem, mais os campos que você mesmo criou em salvar_itens (campos):
+  .idade, .porte... Um campo com "arte:12" vira o endereço da imagem: <img data-vivo-src=".foto2">. Exemplos: listas.produtos,
+  proximos.entidades
 textos.QUALQUER_NOME: frases desta tela, trocadas com editar_tela (textos) sem mexer no HTML. O que você escrever dentro do
   elemento vale enquanto a frase estiver vazia: <h1 data-vivo="textos.titulo">Título de sempre</h1>
 
@@ -75,7 +90,8 @@ DESENHOS PRONTOS (brancos; em /icone/NOME.svg): whatsapp instagram youtube faceb
 Em <img>, ou de outra cor: <i style="display:inline-block;width:30px;height:30px;background:gold;mask:url(/icone/whatsapp.svg) center/contain no-repeat"></i>
 
 OUTROS USOS
-- Animação por alguns segundos por cima do que está no ar: mostrar_animacao. Comece e termine com a tela vazia.
+- Animação por alguns segundos por cima do que está no ar: mostrar_animacao. Comece e termine com a tela vazia. Para conferir antes
+  de ir ao ar, crie-a como tela numa cena de rascunho, olhe a foto e depois use mostrar_animacao com tela="nome dela".
 - Patrocinador em tela cheia animado: uma cena própria, com a tela criada com recomeca=true, e o patrocinador com
   tipo_material=cena. Com a_cada_min e programas dá para dizer de quanto em quanto tempo e em que programas ele entra.
 - Cada mudança numa tela vira uma versão: restaurar_tela volta.

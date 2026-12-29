@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import ops, settings_store
 from app.arts import service as arts
-from app.db.models import Program
+from app.db.models import Item, Program
 from app.mcp.registry import ToolCtx, tool
 from app.mcp.tools.obs import ASK_FIRST, CONFIRM_FIELD, Vazio, ask
 from app.obs import resolver
@@ -267,6 +267,8 @@ async def listar_itens(_ctx: ToolCtx, args: ListarItens) -> dict:
 
 
 class ItemDaTela(BaseModel):
+    model_config = ConfigDict(extra="allow")  # um campo que não está aqui também vale: entra em `campos`
+
     id: int | None = Field(default=None, description="Número do item a mudar. Vazio = novo.")
     titulo: str | None = Field(default=None, max_length=200)
     subtitulo: str | None = Field(default=None, max_length=200)
@@ -275,6 +277,9 @@ class ItemDaTela(BaseModel):
     grupo: str | None = Field(default=None, max_length=200, description="Título do item dono dele, ex.: a entidade do produto. "
                                                                        "Sem datas próprias, ele segue as datas e o contato do dono.")
     contato: str | None = Field(default=None, max_length=200, description="WhatsApp ou site: vira o QR Code.")
+    campos: dict[str, Any] | None = Field(
+        default=None, description="Tudo o mais que esta lista precisar, com os nomes que você escolher, ex.: {\"idade\": \"2 anos\", "
+                                  "\"porte\": \"médio\", \"foto2\": \"arte:12\"}. Na tela: \".idade\". Só os informados mudam; \"\" apaga.")
     imagem: int | None = Field(default=None, ge=0, description="ID de uma arte. 0 = nenhuma.")
     inicio: date | Literal[""] | None = Field(default=None, description="AAAA-MM-DD em que começa a aparecer. \"\" = tira a data.")
     fim: date | Literal[""] | None = Field(default=None, description="AAAA-MM-DD, último dia.")
@@ -295,19 +300,21 @@ _ITEM = {"titulo": "title", "subtitulo": "subtitle", "texto": "text", "preco": "
 
 
 def _item_fields(item: ItemDaTela) -> dict[str, Any]:
-    given = {_ITEM[key]: value for key, value in item.model_dump(exclude_none=True, exclude={"id"}).items()}
+    own, extra = item.model_dump(exclude_none=True, include=set(_ITEM)), (item.model_extra or {}) | (item.campos or {})
+    given = {_ITEM[key]: value for key, value in own.items()} | ({"extra": extra} if extra else {})
     return given | {key: given[key] or None for key in ("image_id", "starts_on", "ends_on") if key in given}
 
 
 @tool("salvar_itens", title="Criar ou mudar itens das telas", permission="programas", model=SalvarItens,
-      description="Cria ou muda vários itens de uma vez: produtos, entidades, agenda, avisos. As telas se atualizam em segundos. "
+      description="Cria ou muda vários itens de uma vez: produtos, convidados, animais, agenda, o que o programa precisar. A lista "
+                  "nasce com o nome que você der, e cada uma pode ter os próprios campos. As telas se atualizam em segundos. "
                   "Com as datas do mês cadastradas, a tela troca sozinha no dia certo. Se um item estiver errado, nenhum é salvo.")
 async def salvar_itens(ctx: ToolCtx, args: SalvarItens) -> dict:
     new = {"program_id": programs.find(args.programa).id if args.programa and args.programa.strip() else None}
     if args.lista.strip():
         new["list_name"] = args.lista
     changes = [(item.id, _item_fields(item) if item.id is not None else new | _item_fields(item)) for item in args.itens]
-    for image in {fields["image_id"] for _id, fields in changes if fields.get("image_id")}:
+    for image in set().union(*(items.arts_in(Item(**fields)) for _id, fields in changes)):
         arts.get_art(image)
     saved = items.save(changes, by=ctx.principal.username)
     return {"mensagem": f"{len(saved)} item(ns) salvo(s).", "itens": ops.items_list(saved)}

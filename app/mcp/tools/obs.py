@@ -101,7 +101,7 @@ class CapturarImagem(BaseModel):
       description="Tira uma foto da cena no ar, ou de uma cena ou fonte, e devolve para você ver. Uma cena fora do ar passa um "
                   "instante pelo preview, que o público não vê, para as páginas dela serem desenhadas.")
 async def capturar_imagem(ctx: ToolCtx, args: CapturarImagem) -> ToolReply:
-    data, label = await control.capture_image(ctx.services, args.cena_ou_fonte)
+    data, label = await control.capture_image(ctx.services, args.cena_ou_fonte, settled=True)
     small = await asyncio.to_thread(preview_jpeg, io.BytesIO(data))
     return ToolReply(text=label, images=[(base64.b64encode(small).decode("ascii"), "image/jpeg")])
 

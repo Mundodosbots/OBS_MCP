@@ -127,6 +127,7 @@ está, começa e encerra um programa e desfaz uma mudança.
 | *"Troca a cor do título para branco e me mostra"* | Muda só aquilo. Não gostou? *"Volta como estava."* |
 | *"Cria o programa Feira, terça e quinta das 10h às 11h, com a Ana e a tela da vitrine"* | Ele entra na programação, que aparece nas telas. |
 | *"Cadastra estes três produtos na Feira, com foto e preço"* | Eles se revezam na tela do programa. |
+| *"Programa novo, de adoção: foto, nome, idade e porte de cada animal, e o WhatsApp do abrigo. Monta tudo e me mostra"* | Nascem o programa, a cena, a tela e os cadastros, com os dados que ele precisar. |
 | *"Que câmeras o OBS enxerga? Põe a da entrada na cena Recepção"* | Ele lista o que está ligado no PC, cria a fonte e mostra a foto. |
 | *"Começa a Feira"*, *"Estende até 11h30"*, *"Encerra"* | Ele pergunta, e com o seu "sim" a cena no ar troca. |
 | *"Mostra uma animação de parabéns por 10 segundos"* | Passa por cima do que está no ar e some sozinha. |
@@ -134,6 +135,8 @@ está, começa e encerra um programa e desfaz uma mudança.
 - **Dois modelos prontos.** O do dia a dia, com programação, patrocinadores, música, tempo e WhatsApp, e o da vitrine, com
   produtos, preço, QR Code, apoio e a agenda das próximas semanas. Dá para pedir outra tela do zero: ela é uma página em HTML,
   CSS e JavaScript, com animação, vídeo e fundo transparente.
+- **Quadro novo não depende de programador.** Cada lista de itens tem os campos que você quiser (idade, porte, cidade, placar), a
+  tela mostra o que estiver neles, e se algo na página não funcionar o chat fica sabendo na hora e corrige.
 - **Câmera e som também pelo chat.** Webcam ou placa de captura, câmera IP, câmera por rede (NDI), microfone, o som do PC ou de um
   programa, a tela do PC e uma janela. Câmera nova entra com o som desligado, para não dobrar o da rádio. Se de uma webcam ou
   câmera IP não chegar imagem, nada fica no OBS, e ele diz o que conferir.
@@ -166,7 +169,8 @@ Mercado Exemplo, 30% de desconto até sábado. Vou mandar a foto e o logo."* Ele
 celular (vale 60 minutos e 10 arquivos, e não pede senha), mostra como ficou e só entrega ao patrocinador depois do seu "sim".
 
 - **No Claude**, a foto anexada na conversa não chega até aqui: use o link.
-- **No ChatGPT**, o anexo pode entrar direto. A imagem que ele mesmo desenhou não vem sozinha: baixe e anexe, ou mande pelo link.
+- **No ChatGPT**, a foto anexada entra direto, sem link. A imagem que ele mesmo criou ele tenta mandar, mas a OpenAI não garante que
+  ela saia de lá: se não vier, copie a imagem, cole na conversa e envie, ou use o link.
 
 Limites: 95 MB por arquivo, 30 MB por imagem. Foto HEIC do iPhone não é aceita: envie em JPG.
 
@@ -308,11 +312,11 @@ dê dois cliques em **DESINSTALAR**, na pasta `D:\OBS-AGENTE\app`; os dados fica
 
 **Testado** com OBS 32.2.2 no Windows 11, com vídeos no lugar das câmeras e gravando a saída para medir: som contínuo durante as
 entradas, vídeo de patrocinador mudo, nenhum quadro preto nas trocas, letreiro contínuo, modo estúdio ligado e desligado,
-operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado e aberto de novo, sistema parado
-e derrubado no meio de uma entrada, um OBS recém-aberto se montando sem nenhum clique e a vinheta conferida quadro a quadro.
-Também só pelo chat, do começo ao fim: criar e mudar telas, programas começando na mão e no horário, patrocinador de tantos em
-tantos minutos, animação por cima e filtro de cor, com uma tela animada em Full HD a 30 quadros por segundo e o código dela
-tentando, sem conseguir, alcançar o painel e o OBS. A câmera IP foi testada com uma de mentira, com senha: imagem e som, senha
+operador cortando no meio, PÂNICO, a cena da notícia apagada no OBS com ela no ar, OBS fechado, derrubado e aberto de novo,
+sistema parado e derrubado no meio de uma entrada, um OBS recém-aberto se montando sem nenhum clique e a vinheta conferida quadro
+a quadro. Também só pelo chat, do começo ao fim: criar e mudar telas, um programa novo inteiro com dados que o sistema não
+conhecia, programas começando na mão e no horário, patrocinador de tantos em tantos minutos, animação por cima e filtro de cor,
+com uma tela animada em Full HD a 30 quadros por segundo e o código dela tentando, sem conseguir, alcançar o painel e o OBS. A câmera IP foi testada com uma de mentira, com senha: imagem e som, senha
 errada e troca de endereço com ela no ar. Além disso, mais de 800 testes automáticos rodam contra um OBS simulado, e a
 instalação, a atualização (também falhando no meio) e a volta de uma cópia foram ensaiadas do começo ao fim com o serviço do
 Windows, o firewall e as permissões de mentira.
@@ -324,7 +328,7 @@ sozinhos, e o Claude e o ChatGPT ligados por um túnel.
 
 - as telas e os programas no OBS 33: os ensaios foram no 32.2.2;
 - câmera por rede (NDI) dentro da moldura de uma tela;
-- os comandos novos no ChatGPT de verdade: foram usados por um programa que fala do mesmo jeito que ele;
+- os comandos novos no ChatGPT de verdade, e ele mandar uma imagem que criou: foram usados por um programa que fala do mesmo jeito;
 - o nome da música vindo do programa que toca as músicas, e o tempo vindo do serviço de verdade;
 - webcam, câmera IP e mesa de som de verdade;
 - uma transmissão real para YouTube, Facebook ou outro serviço;

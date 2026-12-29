@@ -67,7 +67,7 @@
     report(`bloqueado pela segurança (${event.effectiveDirective}): ${event.blockedURI}`));
 
   /* ------------------------------------------------------------- relógio */
-  const WORDS = /YYYY|MMMM|MMM|MM|dddd|ddd|DD|HH|mm|ss/g;
+  const WORDS = /\[([^\]]*)\]|YYYY|MMMM|MMM|MM|dddd|ddd|DD|HH|mm|ss|\b(?:YY|M|D|H)\b/g;  // [de] sai como está, sem os colchetes
   const parts = new Intl.DateTimeFormat("pt-BR", {
     timeZone: zone, hourCycle: "h23", weekday: "long", day: "2-digit", month: "long", year: "numeric",
     hour: "2-digit", minute: "2-digit", second: "2-digit",
@@ -78,8 +78,9 @@
     const values = {
       YYYY: now.year, MMMM: now.month, MMM: now.month.slice(0, 3), MM: monthNumber.format(date), dddd: now.weekday,
       ddd: now.weekday.slice(0, 3), DD: now.day, HH: now.hour, mm: now.minute, ss: now.second,
+      YY: now.year.slice(2), M: Number(monthNumber.format(date)), D: Number(now.day), H: Number(now.hour),
     };
-    return pattern.replace(WORDS, (word) => values[word]);
+    return pattern.replace(WORDS, (word, plain) => plain ?? values[word]);
   };
   const tick = () => {
     document.querySelectorAll("[data-relogio]").forEach((element) => put(element, formatted(element.dataset.relogio)));
@@ -92,11 +93,14 @@
   const read = (paths, item) => {
     for (const path of paths.split("|").map((text) => text.trim())) {
       let value = path.startsWith(".") ? item : data;
-      for (const key of path.split(".")) if (key) value = value?.[key];
+      for (const key of path.split(".")) if (key) value = value?.[key] ?? value?.[simple(key)];
       if (filled(value ?? "")) return value;
     }
     return "";
   };
+  // O sistema guarda os nomes sem acento, espaço nem maiúscula ("Outros Produtos" vira outros_produtos): aqui valem os dois.
+  const simple = (name) => name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   const filled = (value) => (Array.isArray(value) ? value.length > 0 : value !== "" && value !== false);
   const put = (element, text) => { if (element.textContent !== text) element.textContent = text; };
   const show = (element, on) => { if (element.hidden === on) element.hidden = !on; };
@@ -157,12 +161,32 @@
       element.style.fontSize = `${size}px`;
     }
   };
-  const overflows = (element) => element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1;
+  const overflows = (element) => element.scrollWidth > element.clientWidth + 1
+    || element.scrollHeight > element.clientHeight + 1 + spill(getComputedStyle(element));
+  // Numa linha apertada (line-height: 1), a letra alta passa um pouco dela, e isso não é falta de espaço.
+  const pen = document.createElement("canvas").getContext("2d");
+  const spill = (style) => {
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = pen.measureText("x");
+    return Math.max(0, (up + down - parseFloat(style.lineHeight)) / 2) || 0;  // "normal" não é número, e nele nada passa
+  };
   const adjustAll = (root = document) => root.querySelectorAll("[data-ajusta]").forEach((element) => {
     const key = [element.textContent, element.querySelectorAll("[hidden]").length, element.clientWidth].join("|");
     if (fitted.get(element) === key) return;  // nada mudou dentro dele
     fitted.set(element, key);
     adjust(element);
+  });
+
+  /* ------------------------------------------------------ lugar da câmera */
+  // A câmera fica atrás da tela. Se o lugar dela está todo pintado, ninguém a vê, e quem escreveu a tela não percebe.
+  const solid = ({ backgroundColor, backgroundImage }) => !/^rgba|\/|transparent/.test(backgroundColor)
+    || (backgroundImage !== "none" && !/rgba|\/ 0|transparent/.test(backgroundImage));
+  const checkWindows = () => document.querySelectorAll('meta[name="janela"]').forEach((meta) => {
+    const [x, y, width, height] = meta.content.split(",").map(Number);
+    const covers = [[.5, .5], [.15, .2], [.85, .2], [.15, .8], [.85, .8]].map(([across, down]) =>
+      document.elementsFromPoint(x + across * width, y + down * height).find((element) => solid(getComputedStyle(element))));
+    if (covers.every(Boolean)) report(`<${covers[0].localName}> está pintado por cima do lugar da câmera (${meta.content}), e ela não `
+      + "vai aparecer: deixe ali um buraco, como em guia_das_telas");
   });
 
   /* ------------------------------------------------------------------ listas */
@@ -338,5 +362,6 @@
       adjustAll();
     });
     keepPolling();
+    setTimeout(checkWindows, 200);
   });
 })();
